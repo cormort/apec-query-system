@@ -267,8 +267,21 @@ def search_fsmm(query, year, doc_type, filename_filter):
     else:
         filtered.sort(key=lambda x: (x['year'], x['type'], x['paragraph_index']), reverse=True)
     
+    # Helper function to highlight keywords
+    def highlight_text(text, keyword):
+        if not keyword:
+            return text
+        # Case-insensitive replacement with styled span
+        import re
+        pattern = re.compile(re.escape(keyword), re.IGNORECASE)
+        return pattern.sub(
+            f'<span style="background: #fef08a; padding: 1px 3px; border-radius: 3px; font-weight: bold;">{keyword}</span>',
+            text
+        )
+    
     html = ""
     for item in filtered[:100]:
+        content = highlight_text(item['content'], query) if query else item['content']
         citation = f"(APEC FSMM, {item['year']}, {item['type']}, Para {item['paragraph_index']})"
         html += f"""
         <div style="border: 1px solid #e2e8f0; padding: 15px; border-radius: 8px; margin-bottom: 15px; background: white; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
@@ -277,7 +290,7 @@ def search_fsmm(query, year, doc_type, filename_filter):
                 <span style="background: #fef3c7; color: #92400e; padding: 2px 10px; border-radius: 15px; font-size: 0.8em; font-weight: bold;">{item['type']}</span>
                 <span style="background: #f1f5f9; color: #475569; padding: 2px 10px; border-radius: 15px; font-size: 0.8em; font-weight: bold;">Para {item['paragraph_index']}</span>
             </div>
-            <p style="margin-bottom: 12px; line-height: 1.6;">{item['content']}</p>
+            <p style="margin-bottom: 12px; line-height: 1.6;">{content}</p>
             <div style="text-align: right; font-size: 0.85em; color: #64748b; margin-top: 5px;">
                 檔案: {item['filename']} | <code style="background: #f4f4f5; padding: 2px 6px; border-radius: 4px;">{citation}</code>
             </div>
