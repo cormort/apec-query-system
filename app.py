@@ -376,21 +376,33 @@ def get_dashboard_stats():
 
 # --- UI Helpers ---
 def get_p_choices_raw(year_filter=None):
-    data = load_json(DATA_PROPOSALS)
-    years = sorted(list(set(str(it.get('Project Year', '')).strip() for it in data if it.get('Project Year'))), reverse=True)
-    if year_filter:
-        econs = sorted(list(set(str(it.get('Proposing Economy(ies)', '')).strip() 
-                               for it in data if str(it.get('Project Year', '')).strip() == str(year_filter))))
-    else:
-        econs = sorted(list(set(str(it.get('Proposing Economy(ies)', '')).strip() for it in data if it.get('Proposing Economy(ies)'))))
-    return ([""] + years), ([""] + econs)
+    try:
+        data = load_json(DATA_PROPOSALS)
+        if not data:
+            return ([""],), ([""],)
+        years = sorted(list(set(str(it.get('Project Year', '')).strip() for it in data if it.get('Project Year'))), reverse=True)
+        if year_filter:
+            econs = sorted(list(set(str(it.get('Proposing Economy(ies)', '')).strip() 
+                                   for it in data if str(it.get('Project Year', '')).strip() == str(year_filter))))
+        else:
+            econs = sorted(list(set(str(it.get('Proposing Economy(ies)', '')).strip() for it in data if it.get('Proposing Economy(ies)'))))
+        return ([""] + years), ([""] + econs)
+    except Exception as e:
+        print(f"Error in get_p_choices_raw: {e}")
+        return ([""],), ([""],)
 
 def get_fsmm_choices_raw():
-    data = load_json(DATA_FSMM)
-    years = sorted(list(set(str(it['year']) for it in data)), reverse=True)
-    types = sorted(list(set(it['type'] for it in data)))
-    filenames = sorted(list(set(it['filename'] for it in data)), reverse=True)
-    return ([""] + years), ([""] + types), ([""] + filenames)
+    try:
+        data = load_json(DATA_FSMM)
+        if not data:
+            return ([""],), ([""],), ([""],)
+        years = sorted(list(set(str(it.get('year', '')) for it in data if it.get('year'))), reverse=True)
+        types = sorted(list(set(str(it.get('type', '')) for it in data if it.get('type'))))
+        filenames = sorted(list(set(str(it.get('filename', '')) for it in data if it.get('filename'))), reverse=True)
+        return ([""] + years), ([""] + types), ([""] + filenames)
+    except Exception as e:
+        print(f"Error in get_fsmm_choices_raw: {e}")
+        return ([""],), ([""],), ([""],)
 
 def refresh_p_choices(year_filter=None):
     years, econs = get_p_choices_raw(year_filter)
@@ -483,9 +495,9 @@ with gr.Blocks(title="APEC 綜合查詢系統", css=DASHBOARD_CSS) as demo:
             gr.Markdown("### 步驟 1：設定篩選條件 (可選擇年份、類型或特定檔案)")
             with gr.Row():
                 f_query = gr.Textbox(label="🔍 關鍵字搜尋", placeholder="例如：resilience, climate...")
-                f_year = gr.Dropdown(label="📅 年份", choices=[""], allow_custom_value=True)
-                f_type = gr.Dropdown(label="📝 類型", choices=[""], allow_custom_value=True)
-                f_doc = gr.Dropdown(label="📄 特定檔案 (必選以查看全文)", choices=[""], allow_custom_value=True)
+                f_year = gr.Dropdown(label="📅 年份", choices=[""])
+                f_type = gr.Dropdown(label="📝 類型", choices=[""])
+                f_doc = gr.Dropdown(label="📄 特定檔案 (必選以查看全文)", choices=[""])
             
             with gr.Row():
                 f_btn = gr.Button("🔎 查詢相關段落", variant="primary")
@@ -504,8 +516,8 @@ with gr.Blocks(title="APEC 綜合查詢系統", css=DASHBOARD_CSS) as demo:
         with gr.Tab("📊 APEC 提案查詢", id="proposal_tab") as proposal_tab:
             with gr.Row():
                 p_query = gr.Textbox(label="關鍵字搜尋所有欄位", placeholder="例如：Thailand, agriculture, energy...")
-                p_year = gr.Dropdown(label="📅 年份", choices=[""], allow_custom_value=True)
-                p_econ = gr.Dropdown(label="Proposing Economy", choices=[""], allow_custom_value=True)
+                p_year = gr.Dropdown(label="📅 年份", choices=[""])
+                p_econ = gr.Dropdown(label="Proposing Economy", choices=[""])
             
             with gr.Row():
                 p_btn = gr.Button("搜尋提案", variant="primary")
@@ -533,14 +545,17 @@ with gr.Blocks(title="APEC 綜合查詢系統", css=DASHBOARD_CSS) as demo:
             d_ec_df.select(handle_drilldown, outputs=[tabs, f_out, p_out])
             d_qu_df.select(handle_drilldown, outputs=[tabs, f_out, p_out])
 
-    # Initial load of choices for all tabs and dashboard
-    def init_all():
-        fc = refresh_fsmm_choices()
-        pc = refresh_p_choices()
-        db = get_dashboard_stats()
-        return fc + pc + db
+    # Initial load of choices for dropdowns only (dashboard loads on tab select)
+    def init_choices():
+        try:
+            fc = refresh_fsmm_choices()
+            pc = refresh_p_choices()
+            return fc + pc
+        except Exception as e:
+            print(f"Error in init_choices: {e}")
+            return (gr.update(), gr.update(), gr.update(), gr.update(), gr.update())
     
-    demo.load(init_all, outputs=[f_year, f_type, f_doc, p_year, p_econ, d_summary, d_p_year, d_p_econ, d_queries, d_ye_df, d_ec_df, d_qu_df])
+    demo.load(init_choices, outputs=[f_year, f_type, f_doc, p_year, p_econ])
 
 if __name__ == "__main__":
     demo.launch()
