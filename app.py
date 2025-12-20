@@ -455,7 +455,7 @@ DASHBOARD_CSS = """
     }
 """
 
-with gr.Blocks(title="APEC 綜合查詢系統") as demo:
+with gr.Blocks(title="APEC 綜合查詢系統", css=DASHBOARD_CSS) as demo:
     gr.Markdown("# 🌐 APEC 綜合查詢系統")
     gr.Markdown("整合 APEC 提案項目與 FSMM 宣言宣言內容的統一檢索平台。")
     
@@ -543,4 +543,4 @@ with gr.Blocks(title="APEC 綜合查詢系統") as demo:
     demo.load(init_all, outputs=[f_year, f_type, f_doc, p_year, p_econ, d_summary, d_p_year, d_p_econ, d_queries, d_ye_df, d_ec_df, d_qu_df])
 
 if __name__ == "__main__":
-    demo.launch(css=DASHBOARD_CSS)
+    demo.launch()
