@@ -1,0 +1,7 @@
+gradio
+pdfminer.six
+python-docx
+pandas
+beautifulsoup4
+plotly
+
