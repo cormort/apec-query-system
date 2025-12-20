@@ -482,7 +482,7 @@ DASHBOARD_CSS = """
 
 with gr.Blocks(title="APEC 綜合查詢系統", css=DASHBOARD_CSS) as demo:
     gr.Markdown("# 🌐 APEC 綜合查詢系統")
-    gr.Markdown("整合 APEC 提案項目與 FSMM 宣言宣言內容的統一檢索平台。")
+    gr.Markdown("整合 APEC 提案項目與 FSMM 宣言內容的統一檢索平台。")
     
     with gr.Tabs() as tabs:
         with gr.Tab("📊 統計儀表板") as dash_tab:
