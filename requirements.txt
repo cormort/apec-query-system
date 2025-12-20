@@ -1,7 +1,6 @@
-gradio
+gradio==4.44.1
 pdfminer.six
 python-docx
 pandas
 beautifulsoup4
 plotly
-
