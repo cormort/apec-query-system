@@ -479,14 +479,14 @@ with gr.Blocks(title="APEC 綜合查詢系統", css=DASHBOARD_CSS) as demo:
             with gr.Row():
                 with gr.Column():
                     d_p_year = gr.Plot(label="歷年分佈")
-                    d_ye_df = gr.Dataframe(label="📅 年度排行榜 (點擊可下鑽查詢)", interactive=False, elem_classes=["drilldown-df"])
+                    d_ye_df = gr.Dataframe(label="📅 年度排行榜 (點擊可下鑽查詢)", interactive=False)
                 with gr.Column():
                     d_p_econ = gr.Plot(label="經濟體分佈")
-                    d_ec_df = gr.Dataframe(label="🌍 經濟體排行榜 (點擊可下鑽查詢)", interactive=False, elem_classes=["drilldown-df"])
+                    d_ec_df = gr.Dataframe(label="🌍 經濟體排行榜 (點擊可下鑽查詢)", interactive=False)
             with gr.Row():
                 with gr.Column():
                     d_queries = gr.Plot(label="熱門關鍵字")
-                    d_qu_df = gr.Dataframe(label="🔍 熱門關鍵字 (點擊可下鑽查詢)", interactive=False, elem_classes=["drilldown-df"])
+                    d_qu_df = gr.Dataframe(label="🔍 熱門關鍵字 (點擊可下鑽查詢)", interactive=False)
                 
             dash_tab.select(get_dashboard_stats, outputs=[d_summary, d_p_year, d_p_econ, d_queries, d_ye_df, d_ec_df, d_qu_df])
             d_refresh_btn.click(get_dashboard_stats, outputs=[d_summary, d_p_year, d_p_econ, d_queries, d_ye_df, d_ec_df, d_qu_df])
@@ -558,4 +558,4 @@ with gr.Blocks(title="APEC 綜合查詢系統", css=DASHBOARD_CSS) as demo:
     demo.load(init_choices, outputs=[f_year, f_type, f_doc, p_year, p_econ])
 
 if __name__ == "__main__":
-    demo.launch()
+    demo.launch(ssr_mode=False)
