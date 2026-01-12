@@ -132,6 +132,7 @@ def log_query(query):
     save_json(DATA_QUERIES, logs)
 
 # --- Upload Logic (Updated) ---
+# --- Upload Logic (Enhanced for complex APEC docs) ---
 def handle_unified_upload(file_objs):
     if not file_objs:
         return "請選擇檔案上傳。"
@@ -142,12 +143,12 @@ def handle_unified_upload(file_objs):
     results = []
     
     for file_obj in file_objs:
-        # Gradio 4.x 有時 file_obj 是物件，需取出 name
         original_filename = os.path.basename(file_obj.name) if hasattr(file_obj, 'name') else "unknown"
         file_path = file_obj.name if hasattr(file_obj, 'name') else file_obj
         
         # --- 處理提案 (HTML) ---
         if original_filename.startswith('Proposal_') and original_filename.endswith('.html'):
+            # ... (這部分保持不變) ...
             data = parse_proposal(file_path)
             if not data:
                 results.append(f"❌ {original_filename}: 提案解析失敗。")
@@ -164,7 +165,7 @@ def handle_unified_upload(file_objs):
             year, doc_type = parse_fsmm_filename(original_filename)
             
             if not year:
-                results.append(f"⚠️ {original_filename}: 無法辨識年份或類型，已跳過。")
+                results.append(f"⚠️ {original_filename}: 無法辨識年份，已跳過。")
                 continue
             
             content = ""
@@ -180,42 +181,60 @@ def handle_unified_upload(file_objs):
                 results.append(f"❌ {original_filename}: 內容提取失敗。")
                 continue
             
-            # --- Text Chunking Logic ---
-            lines = content.split('\n')
-            full_text = ' '.join([l.strip() for l in lines if l.strip()])
+            # === [升級版] 文字清理與切分邏輯 ===
             
-            # 1. 嘗試依據 "1. ", "2. " 進行編號切割
-            parts = re.split(r'\b(\d+)\.\s', full_text)
+            # 1. 清理頁碼與雜訊
+            # 移除單獨一行的數字 (通常是頁碼，如 "66", "67")
+            content = re.sub(r'(?m)^\s*\d+\s*$', '', content)
+            # 移除常見的頁眉頁腳雜訊 (如 "--- PAGE 1 ---")
+            content = re.sub(r'--- PAGE \d+ ---', '', content)
+            
+            # 2. 統一換行符號，將多個換行合併，但在"明顯標題"前保留換行以便 Regex 抓取
+            lines = content.split('\n')
+            clean_lines = [l.strip() for l in lines if l.strip()]
+            full_text = '\n'.join(clean_lines) 
+
+            # 3. 智慧切分 Pattern
+            # 這個 Regex 會抓取以下幾種段落開頭：
+            # - PART ONE / SECTION A (大標題)
+            # - I. / IV. (羅馬數字標題)
+            # - 1. / 2. (數字編號，但排除年份如 1995.)
+            # - a. / b. (小寫字母編號)
+            # (?m)^ 代表多行模式下的行首
+            split_pattern = r'(?m)^((?:PART\s+[A-Z]+|SECTION\s+[A-Z]|[IVX]+\.|[a-z]\.|(?<!\d)\d{1,2}\.)\s+)'
+            
+            parts = re.split(split_pattern, full_text)
             
             composed_paras = []
+            
+            # 處理開頭可能沒有編號的前言 (Preamble)
             if parts[0].strip():
-                composed_paras.append(parts[0].strip()) # Preamble
-                
+                composed_paras.append(parts[0].strip())
+
+            # parts[1] 是編號(如 "I. "), parts[2] 是內容, parts[3] 是下一個編號...
             i = 1
             while i < len(parts) - 1:
-                if parts[i].isdigit():
-                    para_num = parts[i]
-                    para_content = parts[i + 1].strip() if i + 1 < len(parts) else ""
-                    full_para = f"{para_num}. {para_content}"
-                    composed_paras.append(full_para)
-                    i += 2
-                else:
-                    i += 1
+                header_marker = parts[i].strip() # 例如 "I." 或 "a."
+                body_text = parts[i+1].strip() if i + 1 < len(parts) else ""
+                
+                # 將標題與內容合併
+                full_para = f"{header_marker} {body_text}"
+                composed_paras.append(full_para)
+                i += 2
             
-            # 2. 如果切割出來的段落太少 (可能是格式不同，如 Osaka Action Agenda)，改用長度強制切割
+            # 4. 如果 Regex 沒抓到什麼東西 (例如純文字檔)，則退回使用長度切割
             if len(composed_paras) < 3 and len(full_text) > 1000:
-                chunk_size = 600
+                chunk_size = 800
                 composed_paras = [full_text[j:j+chunk_size] for j in range(0, len(full_text), chunk_size)]
-                # 為強制切割的段落加上標記
-                composed_paras = [f"[Segment {idx+1}] {t}" for idx, t in enumerate(composed_paras)]
+                composed_paras = [f"[Auto-Segment {idx+1}] {t}" for idx, t in enumerate(composed_paras)]
 
             new_entries = []
             for idx, para in enumerate(composed_paras):
-                if len(para) < 10: continue 
+                if len(para) < 20: continue # 過濾太短的碎片
                 new_entries.append({
                     'year': year, 
                     'type': doc_type, 
-                    'content': para,
+                    'content': para, # 這裡現在會包含 "I. Human Resources..." 這樣的完整結構
                     'paragraph_index': idx + 1, 
                     'filename': original_filename
                 })
@@ -224,10 +243,9 @@ def handle_unified_upload(file_objs):
             fsmm_data = [item for item in fsmm_data if item['filename'] != original_filename]
             fsmm_data.extend(new_entries)
             save_json(DATA_FSMM, fsmm_data)
-            results.append(f"✅ {original_filename} ({year}): 整合了 {len(new_entries)} 個段落。")
+            results.append(f"✅ {original_filename} ({year}): 智能切分出 {len(new_entries)} 個段落。")
                 
     return "\n".join(results)
-
 # --- Search Logic ---
 def search_proposals(query, year, economy):
     log_query(f"Proposals Q:{query}|Y:{year}|E:{economy}")
