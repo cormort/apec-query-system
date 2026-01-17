@@ -7,10 +7,21 @@ import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime
 import threading
-# 確保 requirements.txt 中有 pdfminer.six, python-docx, beautifulsoup4
+import urllib.parse
+
+# 確保 requirements.txt 中有: 
+# pdfminer.six, python-docx, beautifulsoup4, deep-translator
 from pdfminer.high_level import extract_text
 from docx import Document
 from bs4 import BeautifulSoup
+
+# --- 新增：翻譯套件引用 (容錯處理) ---
+try:
+    from deep_translator import GoogleTranslator
+    HAS_TRANSLATOR = True
+except ImportError:
+    HAS_TRANSLATOR = False
+    print("Warning: deep-translator not installed. Translation features will be limited.")
 
 # Global lock for file access to prevent race conditions during log/load
 data_lock = threading.Lock()
@@ -131,7 +142,6 @@ def log_query(query):
     })
     save_json(DATA_QUERIES, logs)
 
-# --- Upload Logic (Updated) ---
 # --- Upload Logic (Enhanced for complex APEC docs) ---
 def handle_unified_upload(file_objs):
     if not file_objs:
@@ -148,7 +158,6 @@ def handle_unified_upload(file_objs):
         
         # --- 處理提案 (HTML) ---
         if original_filename.startswith('Proposal_') and original_filename.endswith('.html'):
-            # ... (這部分保持不變) ...
             data = parse_proposal(file_path)
             if not data:
                 results.append(f"❌ {original_filename}: 提案解析失敗。")
@@ -184,45 +193,33 @@ def handle_unified_upload(file_objs):
             # === [升級版] 文字清理與切分邏輯 ===
             
             # 1. 清理頁碼與雜訊
-            # 移除單獨一行的數字 (通常是頁碼，如 "66", "67")
             content = re.sub(r'(?m)^\s*\d+\s*$', '', content)
-            # 移除常見的頁眉頁腳雜訊 (如 "--- PAGE 1 ---")
             content = re.sub(r'--- PAGE \d+ ---', '', content)
             
-            # 2. 統一換行符號，將多個換行合併，但在"明顯標題"前保留換行以便 Regex 抓取
+            # 2. 統一換行符號
             lines = content.split('\n')
             clean_lines = [l.strip() for l in lines if l.strip()]
             full_text = '\n'.join(clean_lines) 
 
             # 3. 智慧切分 Pattern
-            # 這個 Regex 會抓取以下幾種段落開頭：
-            # - PART ONE / SECTION A (大標題)
-            # - I. / IV. (羅馬數字標題)
-            # - 1. / 2. (數字編號，但排除年份如 1995.)
-            # - a. / b. (小寫字母編號)
-            # (?m)^ 代表多行模式下的行首
             split_pattern = r'(?m)^((?:PART\s+[A-Z]+|SECTION\s+[A-Z]|[IVX]+\.|[a-z]\.|(?<!\d)\d{1,2}\.)\s+)'
             
             parts = re.split(split_pattern, full_text)
             
             composed_paras = []
             
-            # 處理開頭可能沒有編號的前言 (Preamble)
             if parts[0].strip():
                 composed_paras.append(parts[0].strip())
 
-            # parts[1] 是編號(如 "I. "), parts[2] 是內容, parts[3] 是下一個編號...
             i = 1
             while i < len(parts) - 1:
-                header_marker = parts[i].strip() # 例如 "I." 或 "a."
+                header_marker = parts[i].strip()
                 body_text = parts[i+1].strip() if i + 1 < len(parts) else ""
-                
-                # 將標題與內容合併
                 full_para = f"{header_marker} {body_text}"
                 composed_paras.append(full_para)
                 i += 2
             
-            # 4. 如果 Regex 沒抓到什麼東西 (例如純文字檔)，則退回使用長度切割
+            # 4. Fallback slicing
             if len(composed_paras) < 3 and len(full_text) > 1000:
                 chunk_size = 800
                 composed_paras = [full_text[j:j+chunk_size] for j in range(0, len(full_text), chunk_size)]
@@ -230,11 +227,11 @@ def handle_unified_upload(file_objs):
 
             new_entries = []
             for idx, para in enumerate(composed_paras):
-                if len(para) < 20: continue # 過濾太短的碎片
+                if len(para) < 20: continue 
                 new_entries.append({
                     'year': year, 
                     'type': doc_type, 
-                    'content': para, # 這裡現在會包含 "I. Human Resources..." 這樣的完整結構
+                    'content': para, 
                     'paragraph_index': idx + 1, 
                     'filename': original_filename
                 })
@@ -246,6 +243,51 @@ def handle_unified_upload(file_objs):
             results.append(f"✅ {original_filename} ({year}): 智能切分出 {len(new_entries)} 個段落。")
                 
     return "\n".join(results)
+
+# --- Translation Logic (New) ---
+def perform_translation(text, target_lang='zh-TW'):
+    """
+    執行翻譯功能。如果 deep-translator 未安裝，返回提示。
+    """
+    if not text:
+        return ""
+    
+    # 建立 Google Translate 連結 (Fallback)
+    encoded_text = urllib.parse.quote(text)
+    google_trans_url = f"https://translate.google.com/?sl=auto&tl={target_lang}&text={encoded_text}&op=translate"
+    
+    trans_result = ""
+    
+    if HAS_TRANSLATOR:
+        try:
+            # 限制長度以防 API 報錯，若太長則建議用連結
+            if len(text) > 4500:
+                 trans_result = "⚠️ 文本過長，請使用下方按鈕前往 Google 翻譯。"
+            else:
+                translator = GoogleTranslator(source='auto', target=target_lang)
+                trans_result = translator.translate(text)
+        except Exception as e:
+            trans_result = f"⚠️ 翻譯服務暫時不可用 ({str(e)})。請使用下方按鈕。"
+    else:
+        trans_result = "⚠️ 伺服器未安裝 deep-translator 套件。請使用下方按鈕。"
+        
+    return trans_result, google_trans_url
+
+def translate_ui_action(text):
+    t_text, t_url = perform_translation(text)
+    # 返回: 翻譯結果文本, 顯示按鈕(HTML)
+    btn_html = f"""
+    <div style="margin-top: 10px;">
+        <a href="{t_url}" target="_blank" style="
+            background-color: #4285F4; color: white; padding: 8px 16px; 
+            text-decoration: none; border-radius: 4px; font-weight: bold;
+            display: inline-block;">
+            🌍 在 Google 翻譯中開啟
+        </a>
+    </div>
+    """
+    return t_text, btn_html
+
 # --- Search Logic ---
 def search_proposals(query, year, economy):
     log_query(f"Proposals Q:{query}|Y:{year}|E:{economy}")
@@ -257,7 +299,6 @@ def search_proposals(query, year, economy):
     e = str(economy) if economy else ""
 
     for item in data:
-        # Keyword search
         if q:
             found_q = False
             for k, v in item.items():
@@ -266,11 +307,9 @@ def search_proposals(query, year, economy):
                     break
             if not found_q: continue
             
-        # Year filter
         if y and str(item.get('Project Year', '')).strip() != y:
             continue
             
-        # Economy filter
         if e and str(item.get('Proposing Economy(ies)', '')).strip() != e:
             continue
             
@@ -312,13 +351,11 @@ def search_fsmm(query, year, doc_type, filename_filter):
     
     if not filtered: return "找不到符合的宣言段落。"
     
-    # Sort
     if filename_filter:
         filtered.sort(key=lambda x: x['paragraph_index'])
     else:
         filtered.sort(key=lambda x: (x['year'], x['type'], x['paragraph_index']), reverse=True)
     
-    # Helper function to highlight keywords
     def highlight_text(text, keyword):
         if not keyword:
             return text
@@ -331,7 +368,6 @@ def search_fsmm(query, year, doc_type, filename_filter):
     html = ""
     for item in filtered[:100]:
         content = highlight_text(item['content'], query) if query else item['content']
-        citation = f"(APEC {item['year']}, {item['type']}, Para {item['paragraph_index']})"
         html += f"""
         <div style="border: 1px solid #e2e8f0; padding: 15px; border-radius: 8px; margin-bottom: 15px; background: white; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
             <div style="display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;">
@@ -363,7 +399,6 @@ def get_fsmm_full_text(filename):
 
 # --- Dashboard Logic ---
 def get_dashboard_stats():
-    # 1. Proposals Stats
     proposals = load_json(DATA_PROPOSALS)
     fsmm = load_json(DATA_FSMM)
     queries = load_json(DATA_QUERIES)
@@ -389,7 +424,6 @@ def get_dashboard_stats():
     </div>
     """
 
-    # 2. Proposals by Year Chart
     df_p = pd.DataFrame(proposals)
     fig_p_year = go.Figure()
     if not df_p.empty and 'Project Year' in df_p.columns:
@@ -401,7 +435,6 @@ def get_dashboard_stats():
                              labels={'提案數量': '數量', '年份': '年份'}, color_discrete_sequence=['#6366f1'])
         fig_p_year.update_layout(template="plotly_white")
 
-    # 3. Proposals by Economy Pie Chart
     fig_p_econ = go.Figure()
     if not df_p.empty and 'Proposing Economy(ies)' in df_p.columns:
         econ_counts = df_p['Proposing Economy(ies)'].value_counts().reset_index()
@@ -416,7 +449,6 @@ def get_dashboard_stats():
                             color_discrete_sequence=px.colors.sequential.RdBu)
         fig_p_econ.update_layout(template="plotly_white")
 
-    # 4. User Query Stats
     fig_queries = go.Figure()
     if queries:
         df_q = pd.DataFrame(queries)
@@ -427,7 +459,6 @@ def get_dashboard_stats():
                              color_continuous_scale='Viridis')
         fig_queries.update_layout(template="plotly_white", yaxis={'categoryorder':'total ascending'})
 
-    # 5. Dataframes for Drill-down
     df_ye_stats = pd.DataFrame(year_counts) if not df_p.empty and 'Project Year' in df_p.columns else pd.DataFrame()
     df_ec_stats = pd.DataFrame(econ_counts) if not df_p.empty and 'Proposing Economy(ies)' in df_p.columns else pd.DataFrame()
     df_qu_stats = pd.DataFrame(q_counts) if queries else pd.DataFrame()
@@ -475,18 +506,15 @@ def refresh_fsmm_choices():
 def handle_drilldown(evt: gr.SelectData):
     try:
         selected_val = str(evt.value).strip()
-        # Check if it's a Year (4 digits)
         if re.match(r'^\d{4}$', selected_val):
             res_fsmm = search_fsmm("", selected_val, "", "")
             return gr.update(selected="fsmm_tab"), res_fsmm, ""
-            
-        # Check if it's an Economy or keyword (fallback)
+        
         economies = ["China", "Chinese Taipei", "Australia", "Thailand", "United States", "Korea", "Japan", "Malaysia", "Viet Nam", "Philippines", "Others", "其他", "Peru", "Chile"]
         if selected_val in economies:
             res_p = search_proposals("", "", selected_val)
             return gr.update(selected="proposal_tab"), "", res_p
             
-        # Fallback: Keyword search on FSMM
         res_fsmm = search_fsmm(selected_val, "", "", "")
         return gr.update(selected="fsmm_tab"), res_fsmm, ""
     except Exception as e:
@@ -524,6 +552,19 @@ with gr.Blocks(title="APEC 綜合查詢系統", css=DASHBOARD_CSS) as demo:
     gr.Markdown("# 🌐 APEC 綜合查詢系統")
     gr.Markdown("整合 APEC 提案項目與重要宣言內容的統一檢索平台。")
     
+    # --- 新增：快速翻譯工具區塊 ---
+    with gr.Accordion("🛠️ 快速翻譯工具箱 (Translation Tool)", open=False):
+        gr.Markdown("將英文內容貼在此處，可快速翻譯成繁體中文。若內容過長建議使用 Google 翻譯按鈕。")
+        with gr.Row():
+            t_input = gr.Textbox(label="輸入英文內容", lines=3, placeholder="Paste English text here...")
+            t_output = gr.Textbox(label="翻譯結果 (繁體中文)", lines=3, interactive=False)
+        with gr.Row():
+            t_btn = gr.Button("🔄 執行翻譯 (Translate)", variant="secondary")
+            t_link_html = gr.HTML()
+        
+        t_btn.click(translate_ui_action, inputs=[t_input], outputs=[t_output, t_link_html])
+    # ---------------------------
+
     with gr.Tabs() as tabs:
         with gr.Tab("📊 統計儀表板") as dash_tab:
             gr.Markdown("### 📈 案件統計與搜尋熱度分析")
