@@ -1,4 +1,5 @@
 import os
+import html as html_lib
 import json
 import re
 import gradio as gr
@@ -8,6 +9,7 @@ import plotly.graph_objects as go
 from datetime import datetime
 import threading
 import urllib.parse
+import urllib.request
 
 # 確保 requirements.txt 中有: 
 # pdfminer.six, python-docx, beautifulsoup4, deep-translator
@@ -275,11 +277,69 @@ def handle_unified_upload(file_objs):
     return "\n".join(results)
 
 # ==========================================
+# PDB 線上同步 (pdb.apec.org SharePoint REST API)
+# ==========================================
+
+PDB_BASE = "https://pdb.apec.org/_api/web/lists/getbytitle('{}')/items"
+
+def _pdb_fetch_all(list_title, select_fields):
+    """分頁抓取整個 SharePoint 清單 (匿名 REST API)"""
+    url = PDB_BASE.format(urllib.parse.quote(list_title)) + f"?$select={select_fields}&$top=500"
+    items = []
+    while url:
+        req = urllib.request.Request(url, headers={"Accept": "application/json;odata=nometadata"})
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        items.extend(data.get("value", []))
+        url = data.get("odata.nextLink")
+    return items
+
+def _strip_html(s):
+    if not s: return ""
+    return re.sub(r'\s+', ' ', BeautifulSoup(s, 'html.parser').get_text(separator=' ')).strip()
+
+def sync_from_pdb():
+    """從 pdb.apec.org 直接同步全部提案，轉成與 HTML 上傳相同的欄位格式"""
+    try:
+        econ_map = {e['Id']: e['Title'] for e in _pdb_fetch_all('Economies', 'Id,Title')}
+        fields = ('Id,Title,ProjectNumber,ProjectYear,ProjectSession,ProjectStatus,'
+                  'ProposalStatus,FundAccount,SubFund,ProposingEconomiesId,'
+                  'CoSponsoringEconomiesId,ProjectSummary')
+        raw = _pdb_fetch_all('Proposals', fields)
+    except Exception as e:
+        return f"❌ 同步失敗：{e}"
+
+    def econ_names(ids):
+        return "; ".join(econ_map.get(i, f"#{i}") for i in (ids or []))
+
+    synced = []
+    for it in raw:
+        synced.append({
+            'file_id': f"PDB_{it['Id']}",
+            'Project No.': it.get('ProjectNumber') or '',
+            'Project Title': it.get('Title') or '',
+            'Project Year': str(it.get('ProjectYear') or '').strip(),
+            'Project Session': it.get('ProjectSession') or '',
+            'Project Status': it.get('ProjectStatus') or '',
+            'Proposal Status': it.get('ProposalStatus') or '',
+            'Fund Account': it.get('FundAccount') or '',
+            'Sub-fund': it.get('SubFund') or '',
+            'Proposing Economy(ies)': econ_names(it.get('ProposingEconomiesId')),
+            'Co-sponsoring Economies': econ_names(it.get('CoSponsoringEconomiesId')),
+            'Project Summary': _strip_html(it.get('ProjectSummary')),
+        })
+
+    # 保留手動上傳的提案 (非 PDB_ 開頭)，PDB 來源整批替換
+    manual = [p for p in load_json(DATA_PROPOSALS) if not str(p.get('file_id', '')).startswith('PDB_')]
+    save_json(DATA_PROPOSALS, manual + synced)
+    return f"✅ 已從 pdb.apec.org 同步 {len(synced)} 筆提案 (另保留手動上傳 {len(manual)} 筆)。"
+
+# ==========================================
 # 搜尋與工具邏輯 (多關鍵字支援)
 # ==========================================
 
 def perform_translation(text, target_lang='zh-TW'):
-    if not text: return ""
+    if not text: return "", ""
     encoded_text = urllib.parse.quote(text)
     google_trans_url = f"https://translate.google.com/?sl=auto&tl={target_lang}&text={encoded_text}&op=translate"
     
@@ -303,13 +363,14 @@ def translate_ui_action(text):
     return t_text, btn_html
 
 def highlight_keywords(text, keywords):
-    """將文字中的關鍵字標上黃色底色 (忽略大小寫)"""
-    if not keywords or not text: return text
-    val = str(text)
-    for k in keywords:
-        pattern = re.compile(re.escape(k), re.IGNORECASE)
-        val = pattern.sub(f'<span style="background: #fef08a; font-weight: bold;">\g<0></span>', val)
-    return val
+    """將文字中的關鍵字標上黃色底色 (忽略大小寫)；同時 escape HTML 防注入"""
+    val = html_lib.escape(str(text))
+    if not keywords:
+        return val
+    # 一次合併匹配所有關鍵字，避免第二個關鍵字匹配到已插入的 <span> 標籤內文
+    pattern = re.compile("|".join(re.escape(k) for k in keywords), re.IGNORECASE)
+    return pattern.sub(
+        lambda m: f'<span style="background: #fef08a; font-weight: bold;">{m.group(0)}</span>', val)
 
 def search_proposals(query, year, economy):
     """
@@ -354,14 +415,14 @@ def search_proposals(query, year, economy):
         for k, v in p.items():
             if k not in ['Project Title', 'Project No.']:
                 val_highlighted = highlight_keywords(str(v), keywords)
-                details_html += f"<b>{k}:</b> <div>{val_highlighted}</div>"
+                details_html += f"<b>{html_lib.escape(k)}:</b> <div>{val_highlighted}</div>"
 
         html += f"""
         <div style="border: 1px solid #cbd5e1; padding: 15px; border-radius: 8px; margin-bottom: 15px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
             <div style="font-weight: bold; color: #1e293b; margin-bottom: 8px; font-size: 1.1em;">{title}</div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap; font-size: 0.85em; margin-bottom: 10px;">
-                <span style="background: #e2e8f0; padding: 2px 8px; border-radius: 4px;">{p.get('Project No.', '無編號')}</span>
-                <span style="background: #f1f5f9; padding: 2px 8px; border-radius: 4px;">{p.get('Proposing Economy(ies)', '未知經濟體')}</span>
+                <span style="background: #e2e8f0; padding: 2px 8px; border-radius: 4px;">{html_lib.escape(str(p.get('Project No.', '無編號')))}</span>
+                <span style="background: #f1f5f9; padding: 2px 8px; border-radius: 4px;">{html_lib.escape(str(p.get('Proposing Economy(ies)', '未知經濟體')))}</span>
             </div>
             <details style="font-size: 0.9em; color: #475569;">
                 <summary style="cursor: pointer; color: #2563eb;">詳細資訊</summary>
@@ -418,7 +479,7 @@ def search_fsmm(query, year, doc_type, filename_filter):
             </div>
             <p style="margin-bottom: 12px; line-height: 1.6;">{content}</p>
             <div style="text-align: right; font-size: 0.85em; color: #64748b; margin-top: 5px;">
-                檔案: {item['filename']}
+                檔案: {html_lib.escape(item['filename'])}
             </div>
         </div>
         """
@@ -432,9 +493,9 @@ def get_fsmm_full_text(filename):
     
     if not doc_paras: return "找不到該檔案的文件內容。"
     
-    full_text = f"<h3>{filename} 全文內容</h3><hr>"
+    full_text = f"<h3>{html_lib.escape(filename)} 全文內容</h3><hr>"
     for p in doc_paras:
-        full_text += f"<p style='margin-bottom: 10px; line-height: 1.8;'>[{p['paragraph_index']}] {p['content']}</p>"
+        full_text += f"<p style='margin-bottom: 10px; line-height: 1.8;'>[{p['paragraph_index']}] {html_lib.escape(p['content'])}</p>"
     
     return full_text
 
@@ -641,6 +702,12 @@ with gr.Blocks(title="APEC 綜合查詢系統", css=DASHBOARD_CSS) as demo:
             proposal_tab.select(refresh_p_choices, outputs=[p_year, p_econ])
         
         with gr.Tab("☁️ 上傳更新"):
+            gr.Markdown("### 🌐 從 APEC 官方資料庫直接同步")
+            gr.Markdown("一鍵從 [pdb.apec.org](https://pdb.apec.org) 抓取全部提案資料 (約 3,600+ 筆，需 1-2 分鐘)。")
+            sync_btn = gr.Button("🔄 從 PDB 同步全部提案", variant="primary")
+            sync_status = gr.Textbox(label="同步結果")
+            sync_btn.click(sync_from_pdb, outputs=[sync_status])
+            gr.Markdown("---")
             gr.Markdown("### 上傳文件自動更新資料庫")
             gr.Markdown("- **提案 (Proposals)**: 上傳 `Proposal_*.html` 檔案。")
             gr.Markdown("- **政策文件 (Docs)**: 支援上傳 `.pdf` 或 `.docx` (自動辨識主要 APEC 文件)。")

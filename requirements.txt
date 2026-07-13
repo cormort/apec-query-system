@@ -4,3 +4,4 @@ python-docx
 pandas
 beautifulsoup4
 plotly
+deep-translator
