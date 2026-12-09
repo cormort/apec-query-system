@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  issues: write
 jobs:
   sync:
     runs-on: ubuntu-latest
@@ -17,3 +18,7 @@ jobs:
           git config user.email "41898729+github-actions[bot]@users.noreply.github.com"
           git add proposals_data.json
           git diff --cached --quiet || (git commit -m "chore: sync PDB proposals" && git push)
+      - name: Open issue for new proposals
+        if: hashFiles('new_proposals.md') != ''
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh issue create --title "PDB 新增提案 $(TZ=Asia/Taipei date +%F)" --body-file new_proposals.md

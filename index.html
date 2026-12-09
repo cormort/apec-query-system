@@ -28,6 +28,12 @@
   .chips small { color: #6366f1; }
   .chips button { margin: 0 6px 6px 0; padding: 3px 10px; border: 1px solid #c7d2fe; background: #eef2ff; color: #3730a3; border-radius: 14px; cursor: pointer; font-size: .85em; }
   .mini { padding: 2px 8px; margin-left: 6px; border: 1px solid #cbd5e1; background: #fff; border-radius: 6px; cursor: pointer; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; font-size: .9em; }
+  th, td { border-bottom: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #f1f5f9; }
+  .stack { display: flex; gap: 0 !important; }
+  .stack i.co { background: #f59e0b; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: middle; margin: 0 4px 0 12px; }
   .muted { color: #64748b; font-size: .85em; }
 </style>
 </head>
@@ -39,10 +45,12 @@
   <button role="tab" data-tab="dash" aria-selected="true">📊 統計儀表板</button>
   <button role="tab" data-tab="fsmm">🍎 政策文件查詢</button>
   <button role="tab" data-tab="prop">📋 APEC 提案查詢</button>
+  <button role="tab" data-tab="tw">⭐ 我國提案追蹤</button>
 </nav>
 
 <section id="dash">
   <div class="stats" id="stats"></div>
+  <h3>🆕 最近 30 天新增提案</h3><div id="recent"></div>
   <h3>提案歷年數量（點擊跳轉查詢）</h3><div class="bars" id="bYear"></div>
   <h3>提案主辦經濟體 TOP 15（點擊跳轉查詢）</h3><div class="bars" id="bEcon"></div>
 </section>
@@ -69,6 +77,20 @@
   </form>
   <div class="chips" data-for="p"></div>
   <div id="pOut"></div>
+</section>
+
+<section id="tw" hidden>
+  <div class="stats" id="twStats"></div>
+  <h3>歷年提案數<span class="legend muted"><i style="background:#6366f1"></i>主辦<i style="background:#f59e0b"></i>共同提案</span></h3>
+  <div class="bars" id="twYear"></div>
+  <h3>提案狀態</h3><div class="bars" id="twStatus"></div>
+  <h3>提案清單</h3>
+  <form class="row" id="twForm">
+    <label>角色<select id="twRole"><option value="">（全部）</option><option>主辦</option><option>共同提案</option></select></label>
+    <label>年份<select id="twYearSel"></select></label>
+    <label>狀態<select id="twStat"></select></label>
+  </form>
+  <div id="twOut"></div>
 </section>
 
 <script>
@@ -113,14 +135,14 @@ function kwsOf(q) {
 }
 
 // 匯出：最近一次的完整查詢結果（不受顯示筆數上限）
-let last = { p: [], f: [] };
+let last = { p: [], f: [], t: [] };
 const cell = v => { v = String(v ?? ''); if (/^[=+\-@]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };  // 防 Excel 公式注入
 function exportCsv(kind) {
   const rows = last[kind];
-  const cols = kind === 'p' ? Object.keys(rows[0] || {}).filter(k => k !== 'file_id') : ['year', 'type', 'paragraph_index', 'filename', 'content'];
+  const cols = kind === 'f' ? ['year', 'type', 'paragraph_index', 'filename', 'content'] : Object.keys(rows[0] || {}).filter(k => k !== 'file_id');
   const csv = '\ufeff' + [cols, ...rows.map(r => cols.map(c => r[c]))].map(r => r.map(cell).join(',')).join('\r\n');
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })),
-    download: `apec_${kind === 'p' ? 'proposals' : 'documents'}_${new Date().toISOString().slice(0, 10)}.csv` });
+    download: `apec_${{ p: 'proposals', f: 'documents', t: 'chinese_taipei' }[kind]}_${new Date().toISOString().slice(0, 10)}.csv` });
   a.click(); URL.revokeObjectURL(a.href);
 }
 
@@ -182,6 +204,53 @@ $('pForm').onsubmit = e => (e.preventDefault(), searchProps());
 $('fForm').onsubmit = e => (e.preventDefault(), searchFsmm());
 $('pYear').onchange = () => fill($('pEcon'), uniq(P.filter(p => !$('pYear').value || p['Project Year'] === $('pYear').value).map(p => p['Proposing Economy(ies)'])).sort(ctFirst));
 
+// 我國提案：主辦或共同提案名單含 Chinese Taipei
+const CT = 'Chinese Taipei', has = (s, e) => String(s || '').split('; ').includes(e);
+const roleOf = p => has(p['Proposing Economy(ies)'], CT) ? '主辦' : has(p['Co-sponsoring Economies'], CT) ? '共同提案' : '';
+let TW = [];
+function renderTw() {
+  const r = $('twRole').value, y = $('twYearSel').value, st = $('twStat').value;
+  const res = TW.filter(p => (!r || p.role === r) && (!y || p['Project Year'] === y) && (!st || p['Project Status'] === st));
+  last.t = res.map(({ role, ...p }) => ({ '我國角色': role, ...p }));
+  $('twOut').innerHTML = `<p class="muted">共 ${res.length} 筆${res.length ? tools('t') : ''}</p>` + (res.length ? `<table><tr><th>年份</th><th>編號</th><th>標題</th><th>角色</th><th>狀態</th></tr>` +
+    res.map(p => `<tr><td>${esc(p['Project Year'])}</td><td><a href="#tab=p&q=${encodeURIComponent(p['Project No.'])}">${esc(p['Project No.'])}</a></td>
+      <td>${esc(p['Project Title'])}</td><td>${p.role}</td><td>${esc(p['Project Status'] || p['Proposal Status'])}</td></tr>`).join('') + '</table>' : '');
+}
+['twRole', 'twYearSel', 'twStat'].forEach(id => $(id).onchange = renderTw);
+function initTw() {
+  TW = P.map(p => ({ ...p, role: roleOf(p) })).filter(p => p.role)
+    .sort((a, b) => b['Project Year'].localeCompare(a['Project Year']) || a['Project No.'].localeCompare(b['Project No.']));
+  const n = r => TW.filter(p => p.role === r).length;
+  $('twStats').innerHTML = [['我國相關提案', TW.length], ['主辦', n('主辦')], ['共同提案', n('共同提案')]].map(([k, v]) => `<div class="stat">${k}<b>${v}</b></div>`).join('');
+  const years = uniq(TW.map(p => p['Project Year'])).sort(), max = Math.max(...years.map(y => TW.filter(p => p['Project Year'] === y).length));
+  $('twYear').innerHTML = years.map(y => { const a = TW.filter(p => p['Project Year'] === y && p.role === '主辦').length, b = TW.filter(p => p['Project Year'] === y && p.role !== '主辦').length;
+    return `<div data-k="${esc(y)}"><span>${esc(y)}</span><span class="stack" style="width:60%"><i style="width:${a / max * 100}%"></i><i class="co" style="width:${b / max * 100}%"></i></span><span>${a} / ${b}</span></div>`; }).join('');
+  $('twYear').querySelectorAll('div').forEach(d => d.onclick = () => { $('twYearSel').value = d.dataset.k; renderTw(); $('twOut').scrollIntoView(); });
+  bars($('twStatus'), count(TW, p => p['Project Status'] || p['Proposal Status'] || '（未填）').sort((a, b) => b[1] - a[1]),
+    k => { $('twStat').value = k; renderTw(); $('twOut').scrollIntoView(); });
+  fill($('twYearSel'), years.slice().reverse());
+  fill($('twStat'), uniq(TW.map(p => p['Project Status'])).sort());
+  renderTw();
+}
+
+// 首頁：最近 30 天新增（依 First Seen，由每日同步記錄）
+function initRecent() {
+  const since = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  const res = P.filter(p => p['First Seen'] && p['First Seen'] >= since).sort((a, b) => b['First Seen'].localeCompare(a['First Seen']));
+  $('recent').innerHTML = res.length ? `<table><tr><th>首次出現</th><th>編號</th><th>標題</th><th>主辦</th></tr>` + res.map(p =>
+    `<tr><td>${esc(p['First Seen'])}</td><td><a href="#tab=p&q=${encodeURIComponent(p['Project No.'])}">${esc(p['Project No.'])}</a></td><td>${esc(p['Project Title'])}</td><td>${esc(p['Proposing Economy(ies)'])}</td></tr>`).join('') + '</table>'
+    : '<p class="muted">近 30 天沒有新增提案（自 2026-12-09 起開始記錄）。</p>';
+}
+
+function restoreUrl() {
+  const ps = new URLSearchParams(location.hash.slice(1)), kind = ps.get('tab');
+  if (kind === 'tw') return tab('tw');
+  if (!FIELDS[kind]) return;
+  Object.entries(FIELDS[kind]).forEach(([k, id]) => { $(id).value = ps.get(k) || ''; if (id === 'pYear') $('pYear').onchange(); });
+  tab(kind === 'p' ? 'prop' : 'fsmm'); (kind === 'p' ? searchProps : searchFsmm)();
+}
+window.addEventListener('hashchange', restoreUrl);
+
 Promise.all(['proposals_data.json', 'fsmm_data.json'].map(u => fetch(u).then(r => r.json()))).then(([p, f]) => {
   P = p; F = f;
   fill($('pYear'), uniq(P.map(p => p['Project Year'])).sort().reverse());
@@ -194,11 +263,7 @@ Promise.all(['proposals_data.json', 'fsmm_data.json'].map(u => fetch(u).then(r =
   bars($('bYear'), count(P.filter(p => p['Project Year']), p => p['Project Year']).sort(), y => { $('pYear').value = y; $('pYear').onchange(); tab('prop'); searchProps(); });
   bars($('bEcon'), count(P.filter(p => p['Proposing Economy(ies)']), p => p['Proposing Economy(ies)']).sort((a, b) => b[1] - a[1]).slice(0, 15),
     e => { $('pYear').value = ''; $('pYear').onchange(); $('pEcon').value = e; tab('prop'); searchProps(); });
-  const ps = new URLSearchParams(location.hash.slice(1)), kind = ps.get('tab');
-  if (FIELDS[kind]) {
-    Object.entries(FIELDS[kind]).forEach(([k, id]) => { $(id).value = ps.get(k) || ''; if (id === 'pYear') $('pYear').onchange(); });
-    tab(kind === 'p' ? 'prop' : 'fsmm'); (kind === 'p' ? searchProps : searchFsmm)();
-  }
+  initTw(); initRecent(); restoreUrl();
   fetch('https://api.github.com/repos/cormort/apec-query-system/commits?path=proposals_data.json&per_page=1')
     .then(r => r.json()).then(c => $('updated').textContent = `（最後更新：${c[0].commit.committer.date.slice(0, 10)}）`).catch(() => {});
 });
