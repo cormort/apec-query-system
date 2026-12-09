@@ -27,6 +27,7 @@
   .bars i { background: #6366f1; height: 14px; border-radius: 3px; }
   .chips small { color: #6366f1; }
   .chips button { margin: 0 6px 6px 0; padding: 3px 10px; border: 1px solid #c7d2fe; background: #eef2ff; color: #3730a3; border-radius: 14px; cursor: pointer; font-size: .85em; }
+  .mini { padding: 2px 8px; margin-left: 6px; border: 1px solid #cbd5e1; background: #fff; border-radius: 6px; cursor: pointer; font-size: .9em; }
   .muted { color: #64748b; font-size: .85em; }
 </style>
 </head>
@@ -48,7 +49,7 @@
 
 <section id="fsmm" hidden>
   <form class="row" id="fForm">
-    <label>關鍵字（空白分隔＝AND）<input type="search" id="fQ"></label>
+    <label>關鍵字（空白分隔＝AND，可輸入中文）<input type="search" id="fQ"></label>
     <label>年份<select id="fYear"></select></label>
     <label>文件類型<select id="fType"></select></label>
     <label>檔案<select id="fFile"></select></label>
@@ -61,7 +62,7 @@
 
 <section id="prop" hidden>
   <form class="row" id="pForm">
-    <label>關鍵字（空白分隔＝AND）<input type="search" id="pQ"></label>
+    <label>關鍵字（空白分隔＝AND，可輸入中文）<input type="search" id="pQ"></label>
     <label>年份<select id="pYear"></select></label>
     <label>主辦經濟體<select id="pEcon"></select></label>
     <button class="go">搜尋提案</button>
@@ -78,7 +79,6 @@ const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const hl = (text, kws) => kws.length ? esc(text).replace(new RegExp(kws.map(k => reEsc(esc(k))).join('|'), 'gi'), m => `<mark>${m}</mark>`) : esc(text);
 const uniq = arr => [...new Set(arr.filter(Boolean).map(String))];
 const fill = (sel, vals) => sel.innerHTML = '<option value="">（全部）</option>' + vals.map(v => `<option>${esc(v)}</option>`).join('');
-const kwsOf = q => q.toLowerCase().split(/\s+/).filter(Boolean);
 const LIMIT = 200;
 const ctFirst = (a, b) => (b === 'Chinese Taipei') - (a === 'Chinese Taipei') || a.localeCompare(b);
 
@@ -87,6 +87,52 @@ let P = [], F = [];
 const QUICK = [['糧食安全', 'food security'], ['糧食損失', 'food loss'], ['農業', 'agriculture'], ['漁業', 'fisheries'], ['海洋', 'ocean'],
   ['氣候', 'climate'], ['數位', 'digital'], ['女性', 'women'], ['中小企業', 'SME'], ['貿易', 'trade'], ['供應鏈', 'supply chain'],
   ['創新', 'innovation'], ['永續', 'sustainable'], ['我國', 'Chinese Taipei']];  // [中文標籤, 實際搜尋的英文]
+// 中文關鍵字對照（快速關鍵字之外的補充詞，可自行增加）
+const ZH = Object.fromEntries([...QUICK, ['台灣', 'Chinese Taipei'], ['臺灣', 'Chinese Taipei'], ['中華台北', 'Chinese Taipei'], ['中華臺北', 'Chinese Taipei'],
+  ['糧食', 'food'], ['食品安全', 'food safety'], ['食安', 'food safety'], ['糧損', 'food loss'], ['浪費', 'waste'], ['食物浪費', 'food waste'],
+  ['水產', 'aquaculture'], ['養殖', 'aquaculture'], ['林業', 'forest'], ['森林', 'forest'], ['農民', 'farmers'], ['小農', 'smallholder'],
+  ['鄉村', 'rural'], ['農村', 'rural'], ['氣候變遷', 'climate change'], ['減碳', 'emission'], ['淨零', 'net zero'], ['碳', 'carbon'], ['能源', 'energy'],
+  ['再生能源', 'renewable'], ['水資源', 'water'], ['生物多樣性', 'biodiversity'], ['災害', 'disaster'], ['韌性', 'resilience'],
+  ['數位化', 'digital'], ['人工智慧', 'artificial intelligence'], ['科技', 'technology'], ['電子商務', 'e-commerce'], ['電商', 'e-commerce'],
+  ['性別', 'gender'], ['婦女', 'women'], ['青年', 'youth'], ['原住民', 'indigenous'], ['包容', 'inclusive'], ['微中小企業', 'MSME'],
+  ['投資', 'investment'], ['市場', 'market'], ['關稅', 'tariff'], ['標準', 'standards'], ['檢驗', 'inspection'], ['防疫', 'biosecurity'],
+  ['食品標示', 'labelling'], ['營養', 'nutrition'], ['健康', 'health'], ['教育', 'education'], ['能力建構', 'capacity building'],
+  ['研討會', 'workshop'], ['政策', 'policy'], ['聲明', 'statement'], ['宣言', 'declaration'], ['路徑圖', 'roadmap'], ['循環經濟', 'circular economy']]
+  .map(([zh, en]) => [zh, en.toLowerCase()]));
+const CJK = /[\u3400-\u9fff]/;
+// 空白分隔＝AND；中文詞查對照表轉英文片語，查不到的記下來提示使用者
+function kwsOf(q) {
+  const conv = [], miss = [];
+  const kws = q.split(/\s+/).filter(Boolean).map(t => {
+    if (ZH[t]) { conv.push(`${t}→${ZH[t]}`); return ZH[t]; }
+    if (CJK.test(t)) miss.push(t);
+    return t.toLowerCase();
+  });
+  const note = (conv.length ? `（已轉換：${esc(conv.join('、'))}）` : '') + (miss.length ? `（「${esc(miss.join('、'))}」未收錄，請改用英文）` : '');
+  return [kws, note];
+}
+
+// 匯出：最近一次的完整查詢結果（不受顯示筆數上限）
+let last = { p: [], f: [] };
+const cell = v => { v = String(v ?? ''); if (/^[=+\-@]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };  // 防 Excel 公式注入
+function exportCsv(kind) {
+  const rows = last[kind];
+  const cols = kind === 'p' ? Object.keys(rows[0] || {}).filter(k => k !== 'file_id') : ['year', 'type', 'paragraph_index', 'filename', 'content'];
+  const csv = '\ufeff' + [cols, ...rows.map(r => cols.map(c => r[c]))].map(r => r.map(cell).join(',')).join('\r\n');
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })),
+    download: `apec_${kind === 'p' ? 'proposals' : 'documents'}_${new Date().toISOString().slice(0, 10)}.csv` });
+  a.click(); URL.revokeObjectURL(a.href);
+}
+
+// 分享：查詢條件寫進網址 #，開啟時還原
+const FIELDS = { p: { q: 'pQ', y: 'pYear', e: 'pEcon' }, f: { q: 'fQ', y: 'fYear', t: 'fType', file: 'fFile' } };
+function saveUrl(kind) {
+  const ps = new URLSearchParams({ tab: kind });
+  Object.entries(FIELDS[kind]).forEach(([k, id]) => $(id).value && ps.set(k, $(id).value));
+  history.replaceState(null, '', '#' + ps);
+}
+function copyLink(btn) { navigator.clipboard.writeText(location.href).then(() => btn.textContent = '✅ 已複製'); }
+const tools = kind => `<button type="button" class="mini" onclick="exportCsv('${kind}')">⬇ 匯出 CSV</button><button type="button" class="mini" onclick="copyLink(this)">🔗 複製查詢連結</button>`;
 document.querySelectorAll('.chips').forEach(el => {
   el.innerHTML = '快速查詢：' + QUICK.map(([zh, en]) => `<button type="button" data-q="${esc(en)}">${esc(zh)} <small>${esc(en)}</small></button>`).join('');
   el.querySelectorAll('button').forEach(b => b.onclick = () => { $(el.dataset.for + 'Q').value = b.dataset.q; (el.dataset.for === 'p' ? searchProps : searchFsmm)(); });
@@ -106,10 +152,11 @@ function bars(el, counts, onClick) {
 const count = (arr, f) => Object.entries(arr.reduce((m, x) => (m[f(x)] = (m[f(x)] || 0) + 1, m), {}));
 
 function searchProps() {
-  const kws = kwsOf($('pQ').value), y = $('pYear').value, e = $('pEcon').value;
+  const [kws, note] = kwsOf($('pQ').value), y = $('pYear').value, e = $('pEcon').value;
   const res = P.filter(p => (!y || p['Project Year'] === y) && (!e || p['Proposing Economy(ies)'] === e) &&
     (!kws.length || (t => kws.every(k => t.includes(k)))(Object.values(p).join(' ').toLowerCase())));
-  $('pOut').innerHTML = `<p class="muted">共 ${res.length} 筆${res.length > LIMIT ? `，顯示前 ${LIMIT} 筆` : ''}</p>` +
+  last.p = res; saveUrl('p');
+  $('pOut').innerHTML = `<p class="muted">共 ${res.length} 筆${res.length > LIMIT ? `，顯示前 ${LIMIT} 筆` : ''}${note}${res.length ? tools('p') : ''}</p>` +
     (res.slice(0, LIMIT).map(p => `<div class="card">
       <b>${hl(p['Project Title'] || '無標題', kws)}</b><div style="margin:6px 0">
       <span class="tag">${esc(p['Project No.'] || '無編號')}</span><span class="tag">${esc(p['Project Year'])}</span><span class="tag">${esc(p['Proposing Economy(ies)'] || '未知經濟體')}</span>
@@ -119,13 +166,14 @@ function searchProps() {
 }
 
 function searchFsmm() {
-  const kws = kwsOf($('fQ').value), y = $('fYear').value, t = $('fType').value, fn = $('fFile').value;
+  const [kws, note] = kwsOf($('fQ').value), y = $('fYear').value, t = $('fType').value, fn = $('fFile').value;
   const res = F.filter(x => (!y || String(x.year) === y) && (!t || x.type === t) && (!fn || x.filename === fn) &&
     (!kws.length || kws.every(k => x.content.toLowerCase().includes(k))));
   res.sort(fn ? (a, b) => a.paragraph_index - b.paragraph_index
               : (a, b) => b.year - a.year || b.type.localeCompare(a.type) || b.paragraph_index - a.paragraph_index);
   const lim = fn ? Infinity : LIMIT;
-  $('fOut').innerHTML = `<p class="muted">共 ${res.length} 段${res.length > lim ? `，顯示前 ${lim} 段` : ''}</p>` +
+  last.f = res; saveUrl('f');
+  $('fOut').innerHTML = `<p class="muted">共 ${res.length} 段${res.length > lim ? `，顯示前 ${lim} 段` : ''}${note}${res.length ? tools('f') : ''}</p>` +
     (res.slice(0, lim).map(x => `<div class="card"><span class="tag">${esc(x.year)}</span><span class="tag">${esc(x.type)}</span><span class="tag">Para ${esc(x.paragraph_index)}</span>
       <p>${hl(x.content, kws)}</p><div class="muted" style="text-align:right">檔案: ${esc(x.filename)}</div></div>`).join('') || '找不到符合的宣言段落。');
 }
@@ -146,6 +194,11 @@ Promise.all(['proposals_data.json', 'fsmm_data.json'].map(u => fetch(u).then(r =
   bars($('bYear'), count(P.filter(p => p['Project Year']), p => p['Project Year']).sort(), y => { $('pYear').value = y; $('pYear').onchange(); tab('prop'); searchProps(); });
   bars($('bEcon'), count(P.filter(p => p['Proposing Economy(ies)']), p => p['Proposing Economy(ies)']).sort((a, b) => b[1] - a[1]).slice(0, 15),
     e => { $('pYear').value = ''; $('pYear').onchange(); $('pEcon').value = e; tab('prop'); searchProps(); });
+  const ps = new URLSearchParams(location.hash.slice(1)), kind = ps.get('tab');
+  if (FIELDS[kind]) {
+    Object.entries(FIELDS[kind]).forEach(([k, id]) => { $(id).value = ps.get(k) || ''; if (id === 'pYear') $('pYear').onchange(); });
+    tab(kind === 'p' ? 'prop' : 'fsmm'); (kind === 'p' ? searchProps : searchFsmm)();
+  }
   fetch('https://api.github.com/repos/cormort/apec-query-system/commits?path=proposals_data.json&per_page=1')
     .then(r => r.json()).then(c => $('updated').textContent = `（最後更新：${c[0].commit.committer.date.slice(0, 10)}）`).catch(() => {});
 });
