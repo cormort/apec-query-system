@@ -25,6 +25,7 @@
   .bars div { display: flex; align-items: center; gap: 8px; font-size: .85em; margin: 2px 0; cursor: pointer; }
   .bars span:first-child { width: 160px; text-align: right; flex-shrink: 0; }
   .bars i { background: #6366f1; height: 14px; border-radius: 3px; }
+  .chips small { color: #6366f1; }
   .chips button { margin: 0 6px 6px 0; padding: 3px 10px; border: 1px solid #c7d2fe; background: #eef2ff; color: #3730a3; border-radius: 14px; cursor: pointer; font-size: .85em; }
   .muted { color: #64748b; font-size: .85em; }
 </style>
@@ -83,10 +84,12 @@ const ctFirst = (a, b) => (b === 'Chinese Taipei') - (a === 'Chinese Taipei') ||
 
 let P = [], F = [];
 // 快速關鍵字：直接改這個陣列即可
-const QUICK = ['food security', 'food loss', 'agriculture', 'fisheries', 'ocean', 'climate', 'digital', 'women', 'SME', 'trade', 'supply chain', 'innovation', 'sustainable', 'Chinese Taipei'];
+const QUICK = [['糧食安全', 'food security'], ['糧食損失', 'food loss'], ['農業', 'agriculture'], ['漁業', 'fisheries'], ['海洋', 'ocean'],
+  ['氣候', 'climate'], ['數位', 'digital'], ['女性', 'women'], ['中小企業', 'SME'], ['貿易', 'trade'], ['供應鏈', 'supply chain'],
+  ['創新', 'innovation'], ['永續', 'sustainable'], ['我國', 'Chinese Taipei']];  // [中文標籤, 實際搜尋的英文]
 document.querySelectorAll('.chips').forEach(el => {
-  el.innerHTML = '快速查詢：' + QUICK.map(k => `<button type="button">${esc(k)}</button>`).join('');
-  el.querySelectorAll('button').forEach(b => b.onclick = () => { $(el.dataset.for + 'Q').value = b.textContent; (el.dataset.for === 'p' ? searchProps : searchFsmm)(); });
+  el.innerHTML = '快速查詢：' + QUICK.map(([zh, en]) => `<button type="button" data-q="${esc(en)}">${esc(zh)} <small>${esc(en)}</small></button>`).join('');
+  el.querySelectorAll('button').forEach(b => b.onclick = () => { $(el.dataset.for + 'Q').value = b.dataset.q; (el.dataset.for === 'p' ? searchProps : searchFsmm)(); });
 });
 
 function tab(name) {
