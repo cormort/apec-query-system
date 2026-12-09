@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APEC 綜合查詢系統</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 1100px; margin: 0 auto; padding: 16px; color: #1e293b; background: #f8fafc; }
+  nav button { padding: 8px 16px; border: 1px solid #cbd5e1; background: #fff; border-radius: 6px 6px 0 0; cursor: pointer; }
+  nav button[aria-selected="true"] { background: #2563eb; color: #fff; border-color: #2563eb; }
+  section { background: #fff; border: 1px solid #e2e8f0; border-radius: 0 8px 8px 8px; padding: 16px; }
+  section[hidden] { display: none; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; align-items: end; }
+  .row label { display: flex; flex-direction: column; font-size: .85em; gap: 4px; }
+  input, select, button.go { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit; }
+  input[type=search] { min-width: 260px; }
+  button.go { background: #2563eb; color: #fff; border: 0; cursor: pointer; }
+  .card { border: 1px solid #e2e8f0; padding: 14px; border-radius: 8px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .tag { display: inline-block; background: #f1f5f9; padding: 2px 8px; border-radius: 12px; font-size: .8em; margin-right: 6px; }
+  .grid { display: grid; grid-template-columns: 1fr 2fr; gap: 4px 12px; margin-top: 8px; font-size: .9em; }
+  mark { background: #fef08a; font-weight: bold; }
+  .stats { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  .stat { flex: 1; min-width: 180px; padding: 16px; border-radius: 10px; color: #fff; text-align: center; background: linear-gradient(135deg, #667eea, #764ba2); }
+  .stat b { display: block; font-size: 2.2em; }
+  .bars div { display: flex; align-items: center; gap: 8px; font-size: .85em; margin: 2px 0; cursor: pointer; }
+  .bars span:first-child { width: 160px; text-align: right; flex-shrink: 0; }
+  .bars i { background: #6366f1; height: 14px; border-radius: 3px; }
+  .muted { color: #64748b; font-size: .85em; }
+</style>
+</head>
+<body>
+<h1>🌐 APEC 綜合查詢系統</h1>
+<p class="muted">整合 APEC 提案項目與重要宣言內容的統一檢索平台。提案資料每日自動從 <a href="https://pdb.apec.org">pdb.apec.org</a> 同步。 <span id="updated"></span></p>
+
+<nav role="tablist">
+  <button role="tab" data-tab="dash" aria-selected="true">📊 統計儀表板</button>
+  <button role="tab" data-tab="fsmm">🍎 政策文件查詢</button>
+  <button role="tab" data-tab="prop">📋 APEC 提案查詢</button>
+</nav>
+
+<section id="dash">
+  <div class="stats" id="stats"></div>
+  <h3>提案歷年數量（點擊跳轉查詢）</h3><div class="bars" id="bYear"></div>
+  <h3>提案主辦經濟體 TOP 15（點擊跳轉查詢）</h3><div class="bars" id="bEcon"></div>
+</section>
+
+<section id="fsmm" hidden>
+  <form class="row" id="fForm">
+    <label>關鍵字（空白分隔＝AND）<input type="search" id="fQ"></label>
+    <label>年份<select id="fYear"></select></label>
+    <label>文件類型<select id="fType"></select></label>
+    <label>檔案<select id="fFile"></select></label>
+    <button class="go">🔎 查詢</button>
+  </form>
+  <p class="muted">選定檔案且不輸入關鍵字＝顯示全文。</p>
+  <div id="fOut"></div>
+</section>
+
+<section id="prop" hidden>
+  <form class="row" id="pForm">
+    <label>關鍵字（空白分隔＝AND）<input type="search" id="pQ"></label>
+    <label>年份<select id="pYear"></select></label>
+    <label>主辦經濟體<select id="pEcon"></select></label>
+    <button class="go">搜尋提案</button>
+  </form>
+  <div id="pOut"></div>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// 先 escape 再整批標記，避免第二個關鍵字匹配到已插入的標籤
+const hl = (text, kws) => kws.length ? esc(text).replace(new RegExp(kws.map(k => reEsc(esc(k))).join('|'), 'gi'), m => `<mark>${m}</mark>`) : esc(text);
+const uniq = arr => [...new Set(arr.filter(Boolean).map(String))];
+const fill = (sel, vals) => sel.innerHTML = '<option value="">（全部）</option>' + vals.map(v => `<option>${esc(v)}</option>`).join('');
+const kwsOf = q => q.toLowerCase().split(/\s+/).filter(Boolean);
+const LIMIT = 200;
+
+let P = [], F = [];
+
+function tab(name) {
+  document.querySelectorAll('[role=tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
+  document.querySelectorAll('section').forEach(s => s.hidden = s.id !== name);
+}
+document.querySelectorAll('[role=tab]').forEach(b => b.onclick = () => tab(b.dataset.tab));
+
+function bars(el, counts, onClick) {
+  const max = Math.max(...counts.map(c => c[1]));
+  el.innerHTML = counts.map(([k, n]) => `<div data-k="${esc(k)}"><span>${esc(k)}</span><i style="width:${n / max * 60}%"></i><span>${n}</span></div>`).join('');
+  el.querySelectorAll('div').forEach(d => d.onclick = () => onClick(d.dataset.k));
+}
+const count = (arr, f) => Object.entries(arr.reduce((m, x) => (m[f(x)] = (m[f(x)] || 0) + 1, m), {}));
+
+function searchProps() {
+  const kws = kwsOf($('pQ').value), y = $('pYear').value, e = $('pEcon').value;
+  const res = P.filter(p => (!y || p['Project Year'] === y) && (!e || p['Proposing Economy(ies)'] === e) &&
+    (!kws.length || (t => kws.every(k => t.includes(k)))(Object.values(p).join(' ').toLowerCase())));
+  $('pOut').innerHTML = `<p class="muted">共 ${res.length} 筆${res.length > LIMIT ? `，顯示前 ${LIMIT} 筆` : ''}</p>` +
+    (res.slice(0, LIMIT).map(p => `<div class="card">
+      <b>${hl(p['Project Title'] || '無標題', kws)}</b><div style="margin:6px 0">
+      <span class="tag">${esc(p['Project No.'] || '無編號')}</span><span class="tag">${esc(p['Project Year'])}</span><span class="tag">${esc(p['Proposing Economy(ies)'] || '未知經濟體')}</span>
+      <a class="muted" href="https://translate.google.com/?sl=auto&tl=zh-TW&op=translate&text=${encodeURIComponent((p['Project Title'] || '') + '\n\n' + (p['Project Summary'] || '').slice(0, 4000))}" target="_blank" rel="noopener">翻譯</a></div>
+      <details><summary>詳細資訊</summary><div class="grid">${Object.entries(p).filter(([k]) => !['Project Title', 'Project No.', 'file_id'].includes(k))
+        .map(([k, v]) => `<b>${esc(k)}</b><div>${hl(v, kws)}</div>`).join('')}</div></details></div>`).join('') || '找不到符合的提案。');
+}
+
+function searchFsmm() {
+  const kws = kwsOf($('fQ').value), y = $('fYear').value, t = $('fType').value, fn = $('fFile').value;
+  const res = F.filter(x => (!y || String(x.year) === y) && (!t || x.type === t) && (!fn || x.filename === fn) &&
+    (!kws.length || kws.every(k => x.content.toLowerCase().includes(k))));
+  res.sort(fn ? (a, b) => a.paragraph_index - b.paragraph_index
+              : (a, b) => b.year - a.year || b.type.localeCompare(a.type) || b.paragraph_index - a.paragraph_index);
+  const lim = fn ? Infinity : LIMIT;
+  $('fOut').innerHTML = `<p class="muted">共 ${res.length} 段${res.length > lim ? `，顯示前 ${lim} 段` : ''}</p>` +
+    (res.slice(0, lim).map(x => `<div class="card"><span class="tag">${esc(x.year)}</span><span class="tag">${esc(x.type)}</span><span class="tag">Para ${esc(x.paragraph_index)}</span>
+      <p>${hl(x.content, kws)}</p><div class="muted" style="text-align:right">檔案: ${esc(x.filename)}</div></div>`).join('') || '找不到符合的宣言段落。');
+}
+
+$('pForm').onsubmit = e => (e.preventDefault(), searchProps());
+$('fForm').onsubmit = e => (e.preventDefault(), searchFsmm());
+$('pYear').onchange = () => fill($('pEcon'), uniq(P.filter(p => !$('pYear').value || p['Project Year'] === $('pYear').value).map(p => p['Proposing Economy(ies)'])).sort());
+
+Promise.all(['proposals_data.json', 'fsmm_data.json'].map(u => fetch(u).then(r => r.json()))).then(([p, f]) => {
+  P = p; F = f;
+  fill($('pYear'), uniq(P.map(p => p['Project Year'])).sort().reverse());
+  fill($('pEcon'), uniq(P.map(p => p['Proposing Economy(ies)'])).sort());
+  fill($('fYear'), uniq(F.map(x => x.year)).sort().reverse());
+  fill($('fType'), uniq(F.map(x => x.type)).sort());
+  fill($('fFile'), uniq(F.map(x => x.filename)).sort().reverse());
+  $('stats').innerHTML = [['總提案數量', P.length], ['文件庫數量', uniq(F.map(x => x.filename)).length], ['總資料段落', F.length]]
+    .map(([k, v]) => `<div class="stat">${k}<b>${v}</b></div>`).join('');
+  bars($('bYear'), count(P.filter(p => p['Project Year']), p => p['Project Year']).sort(), y => { $('pYear').value = y; $('pYear').onchange(); tab('prop'); searchProps(); });
+  bars($('bEcon'), count(P.filter(p => p['Proposing Economy(ies)']), p => p['Proposing Economy(ies)']).sort((a, b) => b[1] - a[1]).slice(0, 15),
+    e => { $('pYear').value = ''; $('pYear').onchange(); $('pEcon').value = e; tab('prop'); searchProps(); });
+  fetch('https://api.github.com/repos/cormort/apec-query-system/commits?path=proposals_data.json&per_page=1')
+    .then(r => r.json()).then(c => $('updated').textContent = `（最後更新：${c[0].commit.committer.date.slice(0, 10)}）`).catch(() => {});
+});
+</script>
+</body>
+</html>
