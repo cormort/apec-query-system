@@ -25,6 +25,7 @@
   .bars div { display: flex; align-items: center; gap: 8px; font-size: .85em; margin: 2px 0; cursor: pointer; }
   .bars span:first-child { width: 160px; text-align: right; flex-shrink: 0; }
   .bars i { background: #6366f1; height: 14px; border-radius: 3px; }
+  .chips button { margin: 0 6px 6px 0; padding: 3px 10px; border: 1px solid #c7d2fe; background: #eef2ff; color: #3730a3; border-radius: 14px; cursor: pointer; font-size: .85em; }
   .muted { color: #64748b; font-size: .85em; }
 </style>
 </head>
@@ -52,6 +53,7 @@
     <label>檔案<select id="fFile"></select></label>
     <button class="go">🔎 查詢</button>
   </form>
+  <div class="chips" data-for="f"></div>
   <p class="muted">選定檔案且不輸入關鍵字＝顯示全文。</p>
   <div id="fOut"></div>
 </section>
@@ -63,6 +65,7 @@
     <label>主辦經濟體<select id="pEcon"></select></label>
     <button class="go">搜尋提案</button>
   </form>
+  <div class="chips" data-for="p"></div>
   <div id="pOut"></div>
 </section>
 
@@ -79,6 +82,12 @@ const LIMIT = 200;
 const ctFirst = (a, b) => (b === 'Chinese Taipei') - (a === 'Chinese Taipei') || a.localeCompare(b);
 
 let P = [], F = [];
+// 快速關鍵字：直接改這個陣列即可
+const QUICK = ['food security', 'food loss', 'agriculture', 'fisheries', 'ocean', 'climate', 'digital', 'women', 'SME', 'trade', 'supply chain', 'innovation', 'sustainable', 'Chinese Taipei'];
+document.querySelectorAll('.chips').forEach(el => {
+  el.innerHTML = '快速查詢：' + QUICK.map(k => `<button type="button">${esc(k)}</button>`).join('');
+  el.querySelectorAll('button').forEach(b => b.onclick = () => { $(el.dataset.for + 'Q').value = b.textContent; (el.dataset.for === 'p' ? searchProps : searchFsmm)(); });
+});
 
 function tab(name) {
   document.querySelectorAll('[role=tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
