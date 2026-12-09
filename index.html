@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>APEC 綜合查詢系統</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 1100px; margin: 0 auto; padding: 16px; color: #1e293b; background: #f8fafc; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px 24px; color: #1e293b; background: #f8fafc; }
   nav button { padding: 8px 16px; border: 1px solid #cbd5e1; background: #fff; border-radius: 6px 6px 0 0; cursor: pointer; }
   nav button[aria-selected="true"] { background: #2563eb; color: #fff; border-color: #2563eb; }
   section { background: #fff; border: 1px solid #e2e8f0; border-radius: 0 8px 8px 8px; padding: 16px; }
@@ -15,6 +15,10 @@
   input, select, button.go { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit; }
   input[type=search] { min-width: 260px; }
   button.go { background: #2563eb; color: #fff; border: 0; cursor: pointer; }
+  /* 寬螢幕結果卡片多欄排列，避免單行過長 */
+  #pOut, #fOut { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(560px, 100%), 1fr)); gap: 0 12px; align-items: start; }
+  #pOut > :not(.card), #fOut > :not(.card) { grid-column: 1 / -1; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(560px, 100%), 1fr)); gap: 0 32px; }
   .card { border: 1px solid #e2e8f0; padding: 14px; border-radius: 8px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
   .tag { display: inline-block; background: #f1f5f9; padding: 2px 8px; border-radius: 12px; font-size: .8em; margin-right: 6px; }
   .grid { display: grid; grid-template-columns: 1fr 2fr; gap: 4px 12px; margin-top: 8px; font-size: .9em; }
@@ -51,8 +55,10 @@
 <section id="dash">
   <div class="stats" id="stats"></div>
   <h3>🆕 最近 30 天新增提案</h3><div id="recent"></div>
-  <h3>提案歷年數量（點擊跳轉查詢）</h3><div class="bars" id="bYear"></div>
-  <h3>提案主辦經濟體 TOP 15（點擊跳轉查詢）</h3><div class="bars" id="bEcon"></div>
+  <div class="cols">
+    <div><h3>提案歷年數量（點擊跳轉查詢）</h3><div class="bars" id="bYear"></div></div>
+    <div><h3>提案主辦經濟體 TOP 15（點擊跳轉查詢）</h3><div class="bars" id="bEcon"></div></div>
+  </div>
 </section>
 
 <section id="fsmm" hidden>
@@ -81,9 +87,10 @@
 
 <section id="tw" hidden>
   <div class="stats" id="twStats"></div>
+  <div class="cols"><div>
   <h3>歷年提案數<span class="legend muted"><i style="background:#6366f1"></i>主辦<i style="background:#f59e0b"></i>共同提案</span></h3>
   <div class="bars" id="twYear"></div>
-  <h3>提案狀態</h3><div class="bars" id="twStatus"></div>
+  </div><div><h3>提案狀態</h3><div class="bars" id="twStatus"></div></div></div>
   <h3>提案清單</h3>
   <form class="row" id="twForm">
     <label>角色<select id="twRole"><option value="">（全部）</option><option>主辦</option><option>共同提案</option></select></label>
