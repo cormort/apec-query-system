@@ -46,9 +46,11 @@ def main():
     if len(synced) < 1000:  # 防止 API 異常時把資料洗掉
         sys.exit(f"only {len(synced)} proposals fetched, refusing to overwrite")
 
-    # 保留手動上傳的提案 (非 PDB_ 開頭)，PDB 來源整批替換
+    # 保留 PDB 沒有的手動上傳提案 (非 PDB_ 開頭，依 Project No. 去重)，PDB 來源整批替換
+    nos = {p["Project No."].strip() for p in synced} - {""}
     with open(OUT, encoding="utf-8") as f:
-        manual = [p for p in json.load(f) if not str(p.get("file_id", "")).startswith("PDB_")]
+        manual = [p for p in json.load(f) if not str(p.get("file_id", "")).startswith("PDB_")
+                  and str(p.get("Project No.", "")).strip() not in nos]
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(manual + synced, f, ensure_ascii=False, indent=1)
     print(f"synced {len(synced)} PDB proposals, kept {len(manual)} manual")
