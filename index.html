@@ -76,6 +76,7 @@ const uniq = arr => [...new Set(arr.filter(Boolean).map(String))];
 const fill = (sel, vals) => sel.innerHTML = '<option value="">（全部）</option>' + vals.map(v => `<option>${esc(v)}</option>`).join('');
 const kwsOf = q => q.toLowerCase().split(/\s+/).filter(Boolean);
 const LIMIT = 200;
+const ctFirst = (a, b) => (b === 'Chinese Taipei') - (a === 'Chinese Taipei') || a.localeCompare(b);
 
 let P = [], F = [];
 
@@ -119,12 +120,12 @@ function searchFsmm() {
 
 $('pForm').onsubmit = e => (e.preventDefault(), searchProps());
 $('fForm').onsubmit = e => (e.preventDefault(), searchFsmm());
-$('pYear').onchange = () => fill($('pEcon'), uniq(P.filter(p => !$('pYear').value || p['Project Year'] === $('pYear').value).map(p => p['Proposing Economy(ies)'])).sort());
+$('pYear').onchange = () => fill($('pEcon'), uniq(P.filter(p => !$('pYear').value || p['Project Year'] === $('pYear').value).map(p => p['Proposing Economy(ies)'])).sort(ctFirst));
 
 Promise.all(['proposals_data.json', 'fsmm_data.json'].map(u => fetch(u).then(r => r.json()))).then(([p, f]) => {
   P = p; F = f;
   fill($('pYear'), uniq(P.map(p => p['Project Year'])).sort().reverse());
-  fill($('pEcon'), uniq(P.map(p => p['Proposing Economy(ies)'])).sort());
+  fill($('pEcon'), uniq(P.map(p => p['Proposing Economy(ies)'])).sort(ctFirst));
   fill($('fYear'), uniq(F.map(x => x.year)).sort().reverse());
   fill($('fType'), uniq(F.map(x => x.type)).sort());
   fill($('fFile'), uniq(F.map(x => x.filename)).sort().reverse());
