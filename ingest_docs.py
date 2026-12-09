@@ -1,4 +1,4 @@
-"""把 documents/ 裡的 PDF/DOCX 拆段後併入 fsmm_data.json（給 GitHub Actions 跑；解析邏輯沿用 app.py）
+"""把 documents/ 裡的 PDF/DOCX 拆段後併入 fsmm_data.json（給 GitHub Actions 跑；解析邏輯取自原 HF 版 app.py）
 
 檔名決定年份與類型，例如 26_fsmm_jms.pdf、2026_fsmm_stmt.docx、Lima Roadmap.pdf。
 同檔名重跑會整份替換，所以改了檔案重新上傳即可。無法辨識年份的檔案會讓 job 失敗並列出檔名。

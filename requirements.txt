@@ -1,7 +1,0 @@
-gradio>=4.0.0
-pdfminer.six
-python-docx
-pandas
-beautifulsoup4
-plotly
-deep-translator
