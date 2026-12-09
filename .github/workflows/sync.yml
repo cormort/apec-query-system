@@ -5,6 +5,7 @@ on:
 permissions:
   contents: write
   issues: write
+concurrency: data-commit
 jobs:
   sync:
     runs-on: ubuntu-latest
@@ -17,7 +18,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898729+github-actions[bot]@users.noreply.github.com"
           git add proposals_data.json
-          git diff --cached --quiet || (git commit -m "chore: sync PDB proposals" && git push)
+          git diff --cached --quiet || (git commit -m "chore: sync PDB proposals" && git pull --rebase && git push)
       - name: Open issue for new proposals
         if: hashFiles('new_proposals.md') != ''
         env: { GH_TOKEN: "${{ github.token }}" }
