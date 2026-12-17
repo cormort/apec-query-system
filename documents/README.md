@@ -11,6 +11,7 @@ GitHub Action 會自動拆段併入 `fsmm_data.json`，約 1–2 分鐘後網站
 | `26_fsmm_stmt.pdf` | 2026 | Statement (聲明) |
 | `2026_fsmm_declaration.docx` | 2026 | Declaration (宣言) |
 | `26_fsmm_roadmap.pdf` | 2026 | Roadmap (路徑圖) |
+| `26_fsmm_principles.pdf` | 2026 | FSMM Principles (原則) |
 | 含 `Lima Roadmap`、`Trujillo Principles` 等已知名稱 | 依文件 | 依文件 |
 | 其他含年份的檔名，如 `APEC 2026 report.pdf` | 2026 | Other Document (其他文件) |
 
