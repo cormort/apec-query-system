@@ -39,6 +39,10 @@
   .stack i.co { background: #f59e0b; }
   .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: middle; margin: 0 4px 0 12px; }
   .muted { color: #64748b; font-size: .85em; }
+  .wide { overflow-x: auto; }
+  #tTable td.n { text-align: right; cursor: pointer; }
+  #tTable td.n:hover { outline: 2px solid #2563eb; }
+  #tTable th:not(:first-child) { text-align: right; }
 </style>
 </head>
 <body>
@@ -50,6 +54,7 @@
   <button role="tab" data-tab="fsmm">🍎 政策文件查詢</button>
   <button role="tab" data-tab="prop">📋 APEC 提案查詢</button>
   <button role="tab" data-tab="tw">⭐ 我國提案追蹤</button>
+  <button role="tab" data-tab="topic">📈 議題年度分析</button>
 </nav>
 
 <section id="dash">
@@ -98,6 +103,25 @@
     <label>狀態<select id="twStat"></select></label>
   </form>
   <div id="twOut"></div>
+</section>
+
+<section id="topic" hidden>
+  <form class="row" id="tForm">
+    <label>資料來源<select id="tSrc">
+      <option value="ag">農業論壇提案（ATCWG、PPFS、HLPDAB）</option>
+      <option value="all">全部 APEC 提案</option>
+      <option value="f">政策文件段落（FSMM 宣言等）</option>
+    </select></label>
+    <label>起始年<select id="tFrom"></select></label>
+    <label>結束年<select id="tTo"></select></label>
+    <label>計算方式<select id="tMode">
+      <option value="one">主要議題（每筆只算一類，合計＝筆數）</option>
+      <option value="multi">涵蓋議題（一筆可同時算多類）</option>
+    </select></label>
+  </form>
+  <p class="muted">依關鍵字自動分類（提案看標題與摘要，標題命中加重計分），僅供參考，與人工分類會有出入。點表格數字可看是哪些項目、命中哪些關鍵字。分類用詞在 <code>index.html</code> 的 <code>TOPICS</code> 清單調整。</p>
+  <div class="wide" id="tTable"></div>
+  <div id="tOut"></div>
 </section>
 
 <script>
@@ -240,6 +264,81 @@ function initTw() {
   renderTw();
 }
 
+// 議題年度分析：分類與關鍵字可直接改這個清單（英文小寫；3 字以下要整字相符，其餘比對字首，可涵蓋複數）
+const TOPICS = [
+  ['一、強化區域糧食安全與食品安全', ['food security', 'food safety', 'food loss', 'food waste', 'nutrition', 'hunger', 'food supply', 'food system', 'food reserve', 'food standard', 'labelling', 'rice', 'grain']],
+  ['二、促進動植物遺傳資源之保育及運用', ['genetic resource', 'germplasm', 'gene bank', 'genebank', 'seed bank', 'seed', 'breeding', 'variet', 'biodiversity', 'genetic diversity', 'conservation of plant', 'livestock breed']],
+  ['三、加強智慧農業之研發與推廣', ['smart agri', 'smart farm', 'digital', 'precision agri', 'artificial intelligence', 'ai', 'iot', 'internet of things', 'drone', 'big data', 'biotechnolog', 'gene editing', 'research and development', 'r&d', 'extension', 'mechaniz', 'automation']],
+  ['四、建構農業價值鏈與行銷管道', ['value chain', 'supply chain', 'market', 'trade', 'e-commerce', 'export', 'processing', 'distribution', 'logistic', 'cold chain', 'agribusiness', 'msme', 'sme', 'investment', 'traceability', 'paperless']],
+  ['五、建構氣候智慧型與韌性農業體系', ['climate', 'resilien', 'disaster', 'extreme weather', 'drought', 'flood', 'adaptation', 'mitigation', 'emission', 'carbon', 'greenhouse gas', 'risk management', 'insurance', 'early warning', 'el nino', 'typhoon']],
+  ['六、培育永續農業體系', ['sustainab', 'soil', 'water', 'natural resource', 'circular', 'regenerative', 'organic', 'fertilizer', 'agroecolog', 'environment', 'land use', 'land degradation', 'forest', 'upcycl', 'by-product', 'renewable']],
+  ['七、強化動植物病蟲害防治合作', ['pest', 'disease', 'biosecurity', 'quarantine', 'sanitary', 'phytosanitary', 'sps', 'african swine fever', 'asf', 'fall armyworm', 'antimicrobial', 'amr', 'animal health', 'plant health', 'avian influenza', 'zoonotic', 'invasive']],
+  ['八、其他策略計畫內容', ['rural', 'women', 'gender', 'youth', 'smallholder', 'farmer', 'indigenous', 'inclusi', 'human resource', 'workforce', 'policy dialogue']],
+].map(([name, kws]) => [name, kws.map(k => [k, new RegExp(`\\b${reEsc(k)}${k.length <= 3 ? '\\b' : ''}`, 'g')])]);
+const OTHER = TOPICS.length - 1;
+const AG = /(^|-)(ATC|ATCWG|PPFS|HLPDAB|DAB)(-|$)/;
+const forumOf = p => String(p['Project No.'] || '').trim().split(/[\s_]/)[0].toUpperCase();
+// 每個類別的得分（命中次數，標題加倍）與命中的詞
+function scoreTopics(title, body) {
+  return TOPICS.map(([, kws]) => kws.reduce((acc, [k, re]) => {
+    const n = (title.match(re) || []).length * 3 + (body.match(re) || []).length;
+    if (n) { acc.score += n; acc.hits.push(k); }
+    return acc;
+  }, { score: 0, hits: [] }));
+}
+let TI = [];  // 目前資料來源的項目：{ year, label, sub, link, scores }
+function topicItems(src) {
+  const rows = src === 'f' ? F.map(x => ({ year: String(x.year), label: x.content.slice(0, 160) + (x.content.length > 160 ? '…' : ''),
+      sub: `${x.filename} · Para ${x.paragraph_index}`, link: `#tab=f&file=${encodeURIComponent(x.filename)}`, scores: scoreTopics('', x.content.toLowerCase()) }))
+    : P.filter(p => p['Project Year'] && (src === 'all' || AG.test(forumOf(p)))).map(p => ({ year: p['Project Year'], label: p['Project Title'],
+      sub: p['Project No.'], link: `#tab=p&q=${encodeURIComponent(p['Project No.'])}`,
+      scores: scoreTopics((p['Project Title'] || '').toLowerCase(), (p['Project Summary'] || '').toLowerCase()) }));
+  return rows.map(r => {  // 主要議題：得分最高者（同分取前面的類別），完全沒命中歸「其他」
+    const best = r.scores.reduce((b, s, i) => s.score > r.scores[b].score ? i : b, 0);
+    return { ...r, main: r.scores[best].score ? best : OTHER };
+  });
+}
+const inTopic = (r, i, mode) => mode === 'one' ? r.main === i : r.scores[i].score > 0 || (i === OTHER && r.main === OTHER);
+function renderTopic(keepYears) {
+  const src = $('tSrc').value;
+  TI = topicItems(src);
+  const ys = uniq(TI.map(r => r.year)).sort();
+  if (!keepYears) {
+    fill($('tFrom'), ys); fill($('tTo'), ys.slice().reverse());
+    [...$('tFrom').options].forEach(o => o.textContent = o.value || '（最早）');
+    [...$('tTo').options].forEach(o => o.textContent = o.value || '（最新）');
+    $('tFrom').value = src !== 'f' && ys.includes('2019') ? '2019' : '';
+  }
+  const from = $('tFrom').value || ys[0], to = $('tTo').value || ys[ys.length - 1], mode = $('tMode').value;
+  const years = ys.filter(y => y >= from && y <= to), rows = TI.filter(r => r.year >= from && r.year <= to);
+  const cnt = TOPICS.map((_, i) => years.map(y => rows.filter(r => r.year === y && inTopic(r, i, mode)).length));
+  const tot = cnt.map(c => c.reduce((a, b) => a + b, 0)), all = tot.reduce((a, b) => a + b, 0), max = Math.max(1, ...cnt.flat());
+  const td = (n, i, y) => `<td class="n" data-i="${i}" data-y="${y}" style="background:rgba(37,99,235,${(n / max * 0.55).toFixed(2)})">${n}</td>`;
+  last.tt = [['議題類別', ...years, '合計', '占比'], ...TOPICS.map(([name], i) => [name, ...cnt[i], tot[i], all ? (tot[i] / all * 100).toFixed(2) + '%' : '']),
+    ['合計', ...years.map((_, j) => cnt.reduce((a, c) => a + c[j], 0)), all, all ? '100.00%' : '']];
+  $('tTable').innerHTML = `<p class="muted">${rows.length} 筆項目${mode === 'multi' ? `，共 ${all} 次議題（一筆可算多類）` : ''}
+    <button type="button" class="mini" onclick="exportTopicCsv()">⬇ 匯出表格 CSV</button></p>
+    <table><tr><th>議題類別</th>${years.map(y => `<th>${esc(y)}</th>`).join('')}<th>合計</th><th>占比</th></tr>` +
+    TOPICS.map(([name], i) => `<tr><td>${esc(name)}</td>${cnt[i].map((n, j) => td(n, i, years[j])).join('')}${td(tot[i], i, '')}<td style="text-align:right">${last.tt[i + 1].at(-1)}</td></tr>`).join('') +
+    `<tr><th>合計</th>${last.tt.at(-1).slice(1).map(v => `<th>${v}</th>`).join('')}</tr></table>`;
+  $('tTable').querySelectorAll('td.n').forEach(c => c.onclick = () => showTopic(+c.dataset.i, c.dataset.y, from, to, mode));
+  $('tOut').innerHTML = '';
+}
+function showTopic(i, y, from, to, mode) {
+  const res = TI.filter(r => (y ? r.year === y : r.year >= from && r.year <= to) && inTopic(r, i, mode)).sort((a, b) => b.year.localeCompare(a.year));
+  $('tOut').innerHTML = `<h3>${esc(TOPICS[i][0])}・${y ? esc(y) : `${esc(from)}–${esc(to)}`}（${res.length} 筆）</h3>` + (res.length ? `<table><tr><th>年份</th><th>項目</th><th>命中關鍵字</th></tr>` +
+    res.map(r => `<tr><td>${esc(r.year)}</td><td><a href="${r.link}">${esc(r.sub)}</a><br>${esc(r.label)}</td><td class="muted">${esc(r.scores[i].hits.join(', ') || '（無命中，歸入其他）')}</td></tr>`).join('') + '</table>' : '');
+  $('tOut').scrollIntoView();
+}
+function exportTopicCsv() {
+  const csv = '\ufeff' + last.tt.map(r => r.map(cell).join(',')).join('\r\n');
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })),
+    download: `apec_topics_${$('tSrc').value}_${new Date().toISOString().slice(0, 10)}.csv` });
+  a.click(); URL.revokeObjectURL(a.href);
+}
+$('tSrc').onchange = () => renderTopic(false);
+['tFrom', 'tTo', 'tMode'].forEach(id => $(id).onchange = () => renderTopic(true));
+
 // 首頁：最近 30 天新增（依 First Seen，由每日同步記錄）
 function initRecent() {
   const since = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
@@ -251,7 +350,7 @@ function initRecent() {
 
 function restoreUrl() {
   const ps = new URLSearchParams(location.hash.slice(1)), kind = ps.get('tab');
-  if (kind === 'tw') return tab('tw');
+  if (kind === 'tw' || kind === 'topic') return tab(kind);
   if (!FIELDS[kind]) return;
   Object.entries(FIELDS[kind]).forEach(([k, id]) => { $(id).value = ps.get(k) || ''; if (id === 'pYear') $('pYear').onchange(); });
   tab(kind === 'p' ? 'prop' : 'fsmm'); (kind === 'p' ? searchProps : searchFsmm)();
@@ -270,7 +369,7 @@ Promise.all(['proposals_data.json', 'fsmm_data.json'].map(u => fetch(u).then(r =
   bars($('bYear'), count(P.filter(p => p['Project Year']), p => p['Project Year']).sort(), y => { $('pYear').value = y; $('pYear').onchange(); tab('prop'); searchProps(); });
   bars($('bEcon'), count(P.filter(p => p['Proposing Economy(ies)']), p => p['Proposing Economy(ies)']).sort((a, b) => b[1] - a[1]).slice(0, 15),
     e => { $('pYear').value = ''; $('pYear').onchange(); $('pEcon').value = e; tab('prop'); searchProps(); });
-  initTw(); initRecent(); restoreUrl();
+  initTw(); initRecent(); renderTopic(false); restoreUrl();
   fetch('https://api.github.com/repos/cormort/apec-query-system/commits?path=proposals_data.json&per_page=1')
     .then(r => r.json()).then(c => $('updated').textContent = `（最後更新：${c[0].commit.committer.date.slice(0, 10)}）`).catch(() => {});
 });
