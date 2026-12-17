@@ -4,8 +4,11 @@
 同檔名重跑會整份替換，所以改了檔案重新上傳即可。無法辨識年份的檔案會讓 job 失敗並列出檔名。
 """
 import json, os, re, sys
+from collections import Counter
 
 DOC_DIR = "documents"
+SENT_END = (".", "!", "?", ":", ";", '"', "”", "’")
+NUMBERED = re.compile(r"(?:\d{1,2}\.|\([a-z]\))\s")
 OUT = "fsmm_data.json"
 
 KNOWN_DOCS = {
@@ -22,6 +25,7 @@ TYPE_MAP = {  # 與既有資料的雙語類型名稱一致
     "stmt": "Statement (聲明)",
     "declaration": "Declaration (宣言)",
     "roadmap": "Roadmap (路徑圖)",
+    "principles": "FSMM Principles (原則)",
 }
 
 
@@ -43,7 +47,8 @@ def parse_filename(filename):
 def extract(path):
     if path.lower().endswith(".pdf"):
         from pdfminer.high_level import extract_text
-        return extract_text(path)
+        from pdfminer.layout import LAParams
+        return extract_text(path, laparams=LAParams(line_margin=1.0, char_margin=6.0))  # 預設值會把行距寬的文件拆成一行一段、左右對齊的字距打亂語序
     from docx import Document
     return "\n".join(p.text for p in Document(path).paragraphs)
 
@@ -52,23 +57,37 @@ def segment(raw_text):
     """去頁碼、修 PDF 斷行，再依 APEC 段落編號 (1., (a), I., PART X) 切分；切不開就逐行"""
     text = re.sub(r"(?m)^\s*\d+\s*$", "", raw_text)
     text = re.sub(r"--- PAGE \d+ ---", "", text)
+    text = re.sub(r"(?m)^\s*[—–-]\s*\d+\s*[—–-]\s*$", "", text)  # — 3 — 樣式頁碼
+    text = re.sub(r"[\uf09e\uf0b7\uf0a7\u2022]\s*", "\u2022 ", text)  # Word 項目符號統一成 •
+    lines = [re.sub(r"[ \t]{2,}", " ", l.strip()) for l in text.split("\n")]
+    repeats = Counter(l for l in lines if l)
     merged, buf = [], ""
-    for line in text.split("\n"):
-        line = line.strip()
+    for line in lines:
+        if line and repeats[line] >= 3 and len(line) < 60:  # 每頁重複的頁首頁尾，如 Endorsed 25 August 2026
+            continue
         if not line:
             if buf:
                 merged.append(buf)
                 buf = ""
         elif not buf:
             buf = line
-        elif buf.endswith((".", "!", "?", ":", ";", '"', "”", "’")):
+        elif NUMBERED.match(line) or line.startswith("\u2022"):  # 段落編號、項目符號一定是新段
+            merged.append(buf)
+            buf = line
+        elif buf.endswith(SENT_END) and not (NUMBERED.match(buf) or buf.startswith("\u2022")):  # 編號段、條列項內的句號不切
             merged.append(buf)
             buf = line
         else:
-            buf = buf[:-1] + line if buf.endswith("-") else buf + " " + line
+            buf = buf + line if buf.endswith("-") else buf + " " + line  # 行尾連字號保留（real-time），不吃掉
     if buf:
         merged.append(buf)
-    full = "\n".join(merged)
+    joined = []  # 跨頁被切開的段落（上段沒句點、下段小寫開頭）接回去
+    for p in merged:
+        if joined and not joined[-1].endswith(SENT_END) and p[:1].islower():
+            joined[-1] += " " + p
+        else:
+            joined.append(p)
+    full = "\n".join(joined)
     parts = re.split(r"(?m)^((?:PART\s+[A-Z]+|SECTION\s+[A-Z]|[IVX]+\.|(?:\d{1,2}\.)|(?:\([a-z]\)))\s+.*)", full)
     segs = ([parts[0].strip()] if parts[0].strip() else []) + [p.strip() for p in parts[1:] if len(p.strip()) > 10]
     if len(segs) < 3:
