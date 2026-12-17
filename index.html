@@ -184,11 +184,19 @@ function exportCsv(kind) {
 
 // 分享：查詢條件寫進網址 #，開啟時還原
 const FIELDS = { p: { q: 'pQ', y: 'pYear', e: 'pEcon' }, f: { q: 'fQ', y: 'fYear', t: 'fType', file: 'fFile' } };
-function saveUrl(kind) {
+// 每換一個畫面就記一筆瀏覽紀錄，瀏覽器（含手機返回鍵）的上一頁會回到前一個畫面
+let shown = null, restoring = false;
+function hashFor(kind) {
   const ps = new URLSearchParams({ tab: kind });
-  Object.entries(FIELDS[kind]).forEach(([k, id]) => $(id).value && ps.set(k, $(id).value));
-  history.replaceState(null, '', '#' + ps);
+  if (FIELDS[kind]) Object.entries(FIELDS[kind]).forEach(([k, id]) => $(id).value && ps.set(k, $(id).value));
+  return '#' + ps;
 }
+function go(h) {
+  if (location.hash === h) return;
+  shown = h;
+  restoring ? history.replaceState(null, '', h) : history.pushState(null, '', h);
+}
+function saveUrl(kind) { go(hashFor(kind)); }
 function copyLink(btn) { navigator.clipboard.writeText(location.href).then(() => btn.textContent = '✅ 已複製'); }
 const tools = kind => `<button type="button" class="mini" onclick="exportCsv('${kind}')">⬇ 匯出 CSV</button><button type="button" class="mini" onclick="copyLink(this)">🔗 複製查詢連結</button>`;
 document.querySelectorAll('.chips').forEach(el => {
@@ -200,7 +208,8 @@ function tab(name) {
   document.querySelectorAll('[role=tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
   document.querySelectorAll('section').forEach(s => s.hidden = s.id !== name);
 }
-document.querySelectorAll('[role=tab]').forEach(b => b.onclick = () => tab(b.dataset.tab));
+const TAB_KIND = { prop: 'p', fsmm: 'f' };
+document.querySelectorAll('[role=tab]').forEach(b => b.onclick = () => { tab(b.dataset.tab); go(hashFor(TAB_KIND[b.dataset.tab] || b.dataset.tab)); });
 
 function bars(el, counts, onClick) {
   const max = Math.max(...counts.map(c => c[1]));
@@ -360,12 +369,17 @@ function initRecent() {
 }
 
 function restoreUrl() {
-  const ps = new URLSearchParams(location.hash.slice(1)), kind = ps.get('tab');
-  if (kind === 'tw' || kind === 'topic') return tab(kind);
-  if (!FIELDS[kind]) return;
-  Object.entries(FIELDS[kind]).forEach(([k, id]) => { $(id).value = ps.get(k) || ''; if (id === 'pYear') $('pYear').onchange(); });
-  tab(kind === 'p' ? 'prop' : 'fsmm'); (kind === 'p' ? searchProps : searchFsmm)();
+  if (location.hash === shown) return;  // popstate 和 hashchange 可能同時觸發，同一畫面只還原一次
+  shown = location.hash; restoring = true;
+  try {
+    const ps = new URLSearchParams(location.hash.slice(1)), kind = ps.get('tab');
+    if (kind === 'tw' || kind === 'topic') return tab(kind);
+    if (!FIELDS[kind]) return tab('dash');
+    Object.entries(FIELDS[kind]).forEach(([k, id]) => { $(id).value = ps.get(k) || ''; if (id === 'pYear') $('pYear').onchange(); });
+    tab(kind === 'p' ? 'prop' : 'fsmm'); (kind === 'p' ? searchProps : searchFsmm)();
+  } finally { restoring = false; }
 }
+window.addEventListener('popstate', restoreUrl);
 window.addEventListener('hashchange', restoreUrl);
 
 Promise.all(['proposals_data.json', 'fsmm_data.json'].map(u => fetch(u).then(r => r.json()))).then(([p, f]) => {
